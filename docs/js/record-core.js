@@ -7,7 +7,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
   var FORMAT = 1;            // the shape of a saved day
   var RAD = Math.PI / 180;
 
@@ -25,7 +25,7 @@
     RUN_MIN_MOVE: 6,         // a run needs this much moving time,
     RUN_MIN_DIST: 30,        // this much ground,
     RUN_MIN_DIST_NOALT: 60,  // (more when the phone gives no height)
-    VHYST: 6,                // and this much drop. Also the dead band for counting vertical.
+    VHYST: 8,                // and this much drop. Also the dead band for counting vertical.
     SETTLE: 8000,            // ms after stopping that height may still settle
     RUN_SPLIT: 300000,       // ms standing still that ends a run
     PROTO_DROP: 20000,       // ms standing still that forgets a run that never got going
@@ -33,17 +33,20 @@
     MIN_IDLE: 15000,         // shorter idle stretches are not listed
     NAME_EVERY: 12,          // ask "which run is this" every so many metres
     NAME_REACH: 45,
-    NAME_MIN: 20,            // a run name counts once you have skied this far on it
-    DIFF_MIN: 40,            // a level counts once you have skied this far on it
+    NAME_MIN: 50,            // a run name counts once you have skied this far on it in one go
+    DIFF_MIN: 80,            // a harder level counts once you have skied this far on it in one go
+    ANCHOR: 40,              // a run that starts or ends this close to a lift station takes its height from the map,
+    ANCHOR_RUN: 25,          // or this close to the top or bottom of a mapped run
     CORR: 35,                // how close to a lift line counts as "on it"
     CORR_RIDE: 55,           // wider once we know you are riding
     CP: 5000,                // ms between checks of progress along a lift
     BAND_LO: 0.55,           // lift-like speed, as a share of the lift's own speed
     BAND_HI: 2.2,
     DOWN_EVEN: 1.6,          // riding down: fastest and slowest check may differ by this much
-    DOWN_CV: 0.18,           // riding down: speed must be this steady
-    DOWN_WEAVE: 1.07,        // riding down: path may be this much longer than the line
-    DOWN_CROSS: 22,
+    DOWN_SD: 0.1,            // riding down: speed may wobble this share of the lift's speed (or 0.35 m/s)
+    DOWN_WEAVE: 1.1,         // riding down: path may be this much longer than the line
+    DOWN_CROSS: 9,           // riding down: on average this close to the line (more with a poor fix)
+    DOWN_WOBBLE: 5,          // riding down: and this steady sideways
     STALL_MAX: 90000,        // ms a lift may stand still before we are sure it is one
     LIFT_STALL: 600000,      // ms a lift may stand still once we are sure
     KEEP_RUN: 6,             // spacing of saved track points
@@ -114,7 +117,7 @@
       canDown: l.down === true || DOWN_TYPES[l.type] === 1,
       box: [box[0] - 0.0009, box[1] - 0.0013, box[2] + 0.0009, box[3] + 0.0013],
       upT: clamp(0.4 * ride, 10, 20), upL: Math.min(60, 0.5 * len),
-      dnT: clamp(0.5 * ride, 15, 40), dnL: Math.min(150, 0.5 * len),
+      dnT: clamp(0.5 * ride, 20, 60), dnL: Math.min(250, 0.5 * len),
       endZone: Math.max(25, 0.06 * len)
     };
   }
@@ -178,7 +181,7 @@
       eng: 'off',            // where the samples have got to: off, on, paused, done
       fresh: true, lastT: null, rLat: 0, rLon: 0, rej: 0,
       lat: 0, lon: 0, alt: null, altBad: 0, altGuess: false, sp: 0, hasSpd: false,
-      ring: [], med: [], aLat: 0, aLon: 0, hist: [],
+      ring: [], ring2: [], med: [], aLat: 0, aLon: 0, hist: [], pk: 0,
       mode: 'idle', cur: null, proto: null, cands: [],
       segs: [], track: [], kT: 0, kLat: 0, kLon: 0,
       tot: { runs: 0, lifts: 0, vert: 0, dist: 0, top: 0, move: 0, runT: 0, liftT: 0, tall: 0, long: 0 },
@@ -192,6 +195,30 @@
     lifts.forEach(function (L, i) { liftAt[L.id] = i; });
     var runs = opts.runs || [];
     var grid = runs.length ? buildGrid(runs) : null;
+    // places with a known height (lift stations, the ends of runs), to pin down the phone's height drift
+    var stations = [];
+    (opts.lifts || []).forEach(function (l) {
+      var pts = l.pts || [];
+      if (!pts.length) return;
+      if (num(l.bottomEle)) stations.push([pts[0][0], pts[0][1], l.bottomEle, P.ANCHOR]);
+      if (num(l.topEle)) stations.push([pts[pts.length - 1][0], pts[pts.length - 1][1], l.topEle, P.ANCHOR]);
+    });
+    runs.forEach(function (r) {
+      var pts = r.pts || [];
+      if (pts.length < 2) return;
+      if (num(r.top)) stations.push([pts[0][0], pts[0][1], r.top, P.ANCHOR_RUN]);
+      if (num(r.bottom)) stations.push([pts[pts.length - 1][0], pts[pts.length - 1][1], r.bottom, P.ANCHOR_RUN]);
+    });
+    function stationEle(lat, lon) {
+      var best = 2, ele = null;
+      for (var i = 0; i < stations.length; i++) {
+        var st = stations[i];
+        if (Math.abs(st[0] - lat) > 0.0005 || Math.abs(st[1] - lon) > 0.0007) continue;
+        var d = dist(lat, lon, st[0], st[1]) / st[3];
+        if (d <= 1 && d < best) { best = d; ele = st[2]; }
+      }
+      return ele;
+    }
     var locate = typeof opts.locate === 'function' ? opts.locate : null;
     var S = saved || freshState(opts.sport);
     if (saved && opts.sport) S.sport = opts.sport === 'board' ? 'board' : 'ski';
@@ -274,12 +301,28 @@
     function newRun(t) {
       return {
         type: 'run', start: t, ok: false, from: 0, dist: 0, move: 0, top: 0, lastAct: t,
-        hi: null, lo: null, ph: 0, vert: 0,
-        nk: [], nd: [], nf: [], since: 0, cn: null, cd: null, near: false
+        hi: null, lo: null, ph: 0, vert: 0, fix: 0, b0: null, eLat: null, eLon: null, eAlt: null,
+        nk: [], nd: [], nb: [], sn: null, sl: 0, lv: [0, 0, 0, 0], dd: [0, 0, 0, 0], hard: -1,
+        since: 0, cn: null, cd: null, near: false
       };
     }
 
-    function vertOf(r) { return r.vert + (r.ph ? r.hi - r.lo : 0); }
+    function vertOf(r) { return r.vert + (r.ph ? r.hi - r.lo : 0) + (r.fix || 0); }
+
+    /* Phone height drifts by several metres over a few minutes. When a run starts and ends at lift stations,
+       whose heights the map knows, the drift between the two ends is taken out. */
+    function pinStart(r, lat, lon) {
+      if (S.alt === null) return;
+      var ele = stationEle(lat, lon);
+      if (ele !== null) r.b0 = S.alt - ele;
+    }
+    function pinEnd(r) {
+      if (r.b0 === null || r.eAlt === null || r.eLat === null) return;
+      var ele = stationEle(r.eLat, r.eLon);
+      if (ele === null) return;
+      var corr = (r.eAlt - ele) - r.b0;     // how much the phone's height rose on its own
+      if (Math.abs(corr) <= 40) r.fix = Math.max(corr, -vertOf(r));
+    }
 
     /* Vertical with a dead band: height noise smaller than the band adds nothing. */
     function heightStep(r) {
@@ -296,10 +339,16 @@
       r.since += F.dStep;
       if (r.cn !== null && r.since < P.NAME_EVERY) return;
       whichRun(F.lat, F.lon);
-      var at = r.nk.indexOf(WR_NAME);
-      if (at < 0) { at = r.nk.length; r.nk.push(WR_NAME); r.nd.push(0); r.nf.push(null); }
-      r.nd[at] += r.since;
-      if (WR_DIFF !== null && (r.nf[at] === null || WR_DIFF > r.nf[at])) r.nf[at] = WR_DIFF;
+      var m = r.since, at = r.nk.indexOf(WR_NAME), d = WR_DIFF === null ? -1 : WR_DIFF;
+      if (at < 0) { at = r.nk.length; r.nk.push(WR_NAME); r.nd.push(0); r.nb.push(0); }
+      r.nd[at] += m;
+      // names and levels count only for a stretch in one go, so GPS wobble near a crossing run adds nothing
+      if (WR_NAME === r.sn) r.sl += m; else { r.sn = WR_NAME; r.sl = m; }
+      if (r.sl > r.nb[at]) r.nb[at] = r.sl;
+      if (d >= 0) r.dd[d] += m;
+      for (var L = 1; L <= 3; L++) {
+        if (d >= L) { r.lv[L] += m; if (r.lv[L] >= P.DIFF_MIN && L > r.hard) r.hard = L; } else r.lv[L] = 0;
+      }
       r.since = 0; r.cn = WR_NAME; r.cd = WR_DIFF;
       if (WR_NEAR) r.near = true;
     }
@@ -308,12 +357,18 @@
     function snapRun() {
       var r = S.mode === 'run' ? S.cur : S.proto;
       if (!r) return null;
-      return { start: r.start, dist: r.dist, move: r.move, top: r.top, lastAct: r.lastAct, hi: r.hi, lo: r.lo, ph: r.ph, vert: r.vert };
+      return {
+        start: r.start, dist: r.dist, move: r.move, top: r.top, lastAct: r.lastAct, hi: r.hi, lo: r.lo, ph: r.ph, vert: r.vert,
+        eLat: r.eLat, eLon: r.eLon, eAlt: r.eAlt, nk: r.nk.slice(), nd: r.nd.slice(), nb: r.nb.slice(),
+        lv: r.lv.slice(), dd: r.dd.slice(), hard: r.hard
+      };
     }
 
     function restoreRun(r, snap) {
       r.dist = snap.dist; r.move = snap.move; r.top = snap.top; r.lastAct = snap.lastAct;
       r.hi = snap.hi; r.lo = snap.lo; r.ph = snap.ph; r.vert = snap.vert;
+      r.eLat = snap.eLat; r.eLon = snap.eLon; r.eAlt = snap.eAlt;
+      if (snap.nk) { r.nk = snap.nk; r.nd = snap.nd; r.nb = snap.nb; r.lv = snap.lv; r.dd = snap.dd; r.hard = snap.hard; }
     }
 
     function liftBlocks(r, t) {
@@ -326,28 +381,30 @@
       return false;
     }
 
-    function ready(r, t) {
+    /* Enough moving, ground and drop to be a run (a lift ride may still be holding it back). */
+    function enough(r) {
       if (r.move < P.RUN_MIN_MOVE || r.dist < P.RUN_MIN_DIST) return false;
-      if (liftBlocks(r, t)) return false;
       if (S.alt !== null && !S.altGuess) return vertOf(r) >= P.VHYST;
       return r.dist >= P.RUN_MIN_DIST_NOALT && r.near;
     }
+
+    function ready(r, t) { return enough(r) && !liftBlocks(r, t); }
 
     function runStep(F) {
       var r;
       if (S.mode === 'run') r = S.cur;
       else {
-        if (!S.proto && !F.gap && S.sp >= P.V_START) S.proto = newRun(F.t);
+        if (!S.proto && !F.gap && S.sp >= P.V_START) { S.proto = newRun(F.t); pinStart(S.proto, F.lat, F.lon); }
         r = S.proto;
         if (!r) return;
       }
       if (F.active) {
         r.dist += F.dStep; r.move += F.dt;
-        if (!F.gap && S.sp > r.top) r.top = S.sp;
-        r.lastAct = F.t;
+        if (!F.gap && S.pk > r.top) r.top = S.pk;
+        r.lastAct = F.t; r.eLat = F.lat; r.eLon = F.lon;
         nameStep(r, F);
       }
-      if (S.alt !== null && (F.active || F.t - r.lastAct <= P.SETTLE)) heightStep(r);
+      if (S.alt !== null && (F.active || F.t - r.lastAct <= P.SETTLE)) { heightStep(r); r.eAlt = S.alt; }
       if (!r.ok && ready(r, F.t)) {
         r.ok = true; S.proto = null;
         closeIdle(r.start);
@@ -357,18 +414,16 @@
     }
 
     function runSeg(r, tEnd, open) {
-      var vert = Math.max(0, vertOf(r)), i, main = -1, names = [], diff = null, big = -1;
+      var vert = Math.max(0, vertOf(r)), i, main = -1, names = [], diff = null;
       for (i = 0; i < r.nk.length; i++) {
-        if (r.nk[i] !== '' && r.nd[i] >= P.NAME_MIN) {
+        if (r.nk[i] !== '' && r.nb[i] >= P.NAME_MIN) {
           names.push(r.nk[i]);
           if (main < 0 || r.nd[i] > r.nd[main]) main = i;
         }
-        if (r.nf[i] !== null) {
-          if (r.nd[i] >= P.DIFF_MIN && (diff === null || r.nf[i] > diff)) diff = r.nf[i];
-          if (big < 0 || r.nd[i] > r.nd[big]) big = i;
-        }
       }
-      if (diff === null && big >= 0) diff = r.nf[big];
+      // the hardest level skied for a real stretch; else the level most of the run was on
+      if (r.hard >= 1) diff = r.hard;
+      else for (i = 0; i < 4; i++) if (r.dd[i] > 0 && (diff === null || r.dd[i] > r.dd[diff])) diff = i;
       var seg = {
         type: 'run', start: r.start, end: tEnd, name: main >= 0 ? r.nk[main] : '', names: names, diff: diff, liftId: null,
         distance: r1(r.dist), vertical: r1(vert), topSpeed: r2(r.top), avgSpeed: r.move > 0 ? r2(r.dist / r.move) : 0,
@@ -380,7 +435,9 @@
     }
 
     function closeRun(tEnd) {
-      var r = S.cur, vert = Math.max(0, vertOf(r)), T = S.tot;
+      var r = S.cur, T = S.tot;
+      pinEnd(r);
+      var vert = Math.max(0, vertOf(r));
       S.segs.push(runSeg(r, tEnd, false));
       T.runs++; T.vert += vert; T.dist += r.dist; T.move += r.move; T.runT += tEnd - r.start;
       if (r.top > T.top) T.top = r.top;
@@ -402,7 +459,8 @@
 
     function resetCand(c, along, cross, t, hard) {
       c.t0 = t; c.a0 = along; c.tc = t; c.ac = along; c.ok = 0; c.stall = 0; c.vlo = null; c.vhi = null;
-      c.sx = cross; c.n = 1; c.dir = 0; c.path = 0; c.sv = S.sp; c.sv2 = S.sp * S.sp; c.seen = t; c.al = along; c.alt0 = S.alt;
+      c.sx = cross; c.n = 1; c.dir = 0; c.path = 0; c.seen = t; c.al = along; c.alt0 = S.alt;
+      c.ws = 0; c.wn = 0; c.q = [0, 0, 0, 0, 0, 0, 0, 0]; c.qa = along;
       if (hard) { c.st = t; c.sa = along; c.oa = along; c.salt = S.alt; c.pt = null; c.snap = snapRun(); }
     }
 
@@ -434,7 +492,16 @@
           S.cands.push(c);
           continue;
         }
-        c.seen = t; c.al = along; c.sx += cross; c.n++; c.path += F.dStep; c.sv += S.sp; c.sv2 += S.sp * S.sp;
+        c.seen = t; c.al = along; c.sx += cross; c.n++; c.path += F.dStep;
+        c.ws += S.sp; c.wn++;
+        if (c.ok >= 2) {
+          // how steady the ride is, once it has got going: count, sideways, speed, path, slow seconds, accuracy
+          var q = c.q;
+          if (!q[0]) c.qa = along;
+          q[0]++; q[1] += cross; q[2] += cross * cross; q[3] += S.sp; q[4] += S.sp * S.sp; q[5] += F.dStep;
+          if (S.sp < 0.4 * L.v) q[6]++;
+          q[7] += F.acc;
+        }
         if (t - c.tc >= P.CP && checkpoint(c, L, cross, t)) return;
       }
       for (k = S.cands.length - 1; k >= 0; k--) if (t - S.cands[k].seen > 6000) S.cands.splice(k, 1);
@@ -444,14 +511,20 @@
     function checkpoint(c, L, cross, t) {
       var span = (t - c.tc) / 1000, va = (c.al - c.ac) / span;
       var dir = va >= 0 ? 1 : -1, av = Math.abs(va);
-      if (av < P.BAND_LO * L.v) {
-        // a lift that stops for a moment is still a lift
-        if (c.ok >= 1 && c.stall + (t - c.tc) <= P.STALL_MAX) { c.stall += t - c.tc; c.tc = t; c.ac = c.al; return false; }
+      var spd = S.hasSpd && c.wn > 0, ws = spd ? c.ws / c.wn : av;
+      c.ws = 0; c.wn = 0;
+      // the line tells which way and roughly how fast; the phone's own speed, when it has one, is the finer
+      // measure (GPS wobble in a queue can look like progress, and wobble on a slow lift can look like a stop)
+      var slow = spd ? (ws < P.BAND_LO * L.v || av < 0.3 * L.v) : av < P.BAND_LO * L.v;
+      if (slow) {
+        // a lift that stops for a moment is still a lift, once we have seen it move for a while
+        // (going down it is a skier stopping, far more often than a gondola)
+        if (c.ok >= 2 && c.dir > 0 && c.stall + (t - c.tc) <= P.STALL_MAX) { c.stall += t - c.tc; c.tc = t; c.ac = c.al; return false; }
         resetCand(c, c.al, cross, t, true); return false;
       }
       if ((dir < 0 && !L.canDown) || (c.dir !== 0 && c.dir !== dir)) { resetCand(c, c.al, cross, t, true); return false; }
       if (av > P.BAND_HI * L.v) { resetCand(c, c.al, cross, t, false); return false; }
-      var lo = c.vlo === null || av < c.vlo ? av : c.vlo, hi = c.vhi === null || av > c.vhi ? av : c.vhi;
+      var lo = c.vlo === null || ws < c.vlo ? ws : c.vlo, hi = c.vhi === null || ws > c.vhi ? ws : c.vhi;
       if (dir < 0 && hi > P.DOWN_EVEN * lo) { resetCand(c, c.al, cross, t, false); return false; }
       c.vlo = lo; c.vhi = hi; c.dir = dir; c.ok++; c.tc = t; c.ac = c.al;
       return tryLift(c, L, cross, t);
@@ -468,12 +541,17 @@
       // a very short lift: the phone's own speed must agree, or GPS drift could fake it
       if (L.len < 150 && S.hasSpd && c.path < 0.4 * L.v * T) { resetCand(c, c.al, cross, t, true); return false; }
       if (c.dir < 0) {
-        // Riding down looks a lot like skiing under the line. A cabin is steady and straight; a skier is not.
-        var bad = c.sx / c.n > P.DOWN_CROSS || run / T < 0.65 * L.v || run / T > 1.5 * L.v;
+        // Riding down looks a lot like skiing beside the line. A cabin keeps to the line at one steady speed
+        // and never stops; a skier wanders, speeds up, slows down and stops.
+        var q = c.q, n = q[0];
+        if (n < L.dnT - 6) return false;
+        var mc = q[1] / n, sc = Math.sqrt(Math.max(0, q[2] / n - mc * mc)), ma = q[7] / n;
+        var bad = mc > Math.max(P.DOWN_CROSS, 0.8 * ma) || sc > Math.max(P.DOWN_WOBBLE, 0.5 * ma) ||
+          run / T < 0.65 * L.v || run / T > 1.5 * L.v;
         if (S.hasSpd) {
-          var mean = c.sv / c.n, sd = Math.sqrt(Math.max(0, c.sv2 / c.n - mean * mean));
-          if (mean > 0.5 && sd / mean > P.DOWN_CV) bad = true;
-          if (c.path > P.DOWN_WEAVE * run + 5) bad = true;
+          var mean = q[3] / n, sd = Math.sqrt(Math.max(0, q[4] / n - mean * mean));
+          if (sd > Math.max(P.DOWN_SD * L.v, 0.35) || q[6] > 0) bad = true;
+          if (q[5] > P.DOWN_WEAVE * Math.abs(c.al - c.qa) + 5) bad = true;
         }
         if (bad) { c.cool = t + 60000; resetCand(c, c.al, cross, t, false); return false; }
         // got on somewhere other than the top station: wait for more proof
@@ -493,7 +571,7 @@
     function startLift(c, t) {
       var L = lifts[c.li];
       var off = c.dir > 0 ? c.sa : L.len - c.sa;            // metres from the station when first seen
-      var ts = Math.max(c.pt !== null ? c.pt : c.st - P.CP - 1000, c.st - off / L.v * 1000);
+      var ts = Math.round(Math.max(c.pt !== null ? c.pt : c.st - P.CP - 1000, c.st - off / L.v * 1000));
       var r = S.mode === 'run' ? S.cur : S.proto;
       if (r) {
         if (r.start >= c.st - 5000) {
@@ -544,7 +622,7 @@
       if (!inside) {
         if (F.gap) {
           // the ride ended while we could not see: guess when from the lift's speed
-          var due = c.tProg + rem / L.v * 1000;
+          var due = Math.round(c.tProg + rem / L.v * 1000);
           if (due <= t) { end = due; c.pMax = L.len; } else end = F.prevT;
         } else if (t - c.lastIn >= 4000) end = c.lastIn;
       } else if (near && rem <= 6 && cross > 15) end = c.tProg;
@@ -595,14 +673,14 @@
 
       // things that end by time alone
       if (S.mode === 'run' && t - S.cur.lastAct > P.RUN_SPLIT) closeRun(S.cur.lastAct);
-      if (S.proto && t - S.proto.lastAct > P.PROTO_DROP) S.proto = null;
+      if (S.proto && t - S.proto.lastAct > P.PROTO_DROP && !enough(S.proto)) S.proto = null;
 
       F.t = t; F.dt = dt; F.gap = gap; F.acc = acc; F.prevT = S.lastT; F.pLat = S.lat; F.pLon = S.lon; F.lat = s.lat; F.lon = s.lon;
 
       // position, lightly smoothed
       if (first) {
         S.lat = s.lat; S.lon = s.lon; S.aLat = s.lat; S.aLon = s.lon;
-        S.ring = []; S.med = []; S.sp = 0; S.alt = null; S.altBad = 0; S.hist = [];
+        S.ring = []; S.ring2 = []; S.med = []; S.sp = 0; S.pk = 0; S.alt = null; S.altBad = 0; S.hist = [];
       } else {
         var a = 1 - Math.exp(-dt / P.TAU_POS);
         S.lat += a * (s.lat - S.lat); S.lon += a * (s.lon - S.lon);
@@ -635,6 +713,9 @@
       if (S.med.length > 5) S.med.shift();
       var mid = median(S.med);
       if (first || gap) S.sp = mid; else S.sp += (1 - Math.exp(-dt / P.TAU_SPD)) * (mid - S.sp);
+      // top speed: the phone's reading needs no more than the middle of five (that drops lone spikes),
+      // so none is taken from the first two readings after a start or a gap
+      S.pk = vd === null ? S.sp : S.med.length >= 3 ? mid : 0;
 
       // ground covered by this sample
       var dStep = 0;
@@ -647,7 +728,16 @@
       }
       if (gap || vd !== null) { S.aLat = s.lat; S.aLon = s.lon; }
       F.dStep = dStep;
-      F.active = gap ? (hop / dt >= 1 && hop / dt <= 25) : S.sp >= P.V_MOVE;
+      var act = gap ? (hop / dt >= 1 && hop / dt <= 25) : S.sp >= P.V_MOVE;
+      if (act && !gap && vd === null && S.ring2.length) {
+        // speed from positions alone: GPS wobble (indoors, in a queue) can look like moving, so ask for real
+        // headway over the last 12 s too, more when the fix is poor
+        var age2 = (t - S.ring2[0]) / 1000;
+        if (age2 >= 6) act = dist(S.ring2[1], S.ring2[2], S.lat, S.lon) >= Math.max(12, 1.2 * acc) * age2 / 12;
+      }
+      S.ring2.push(t, S.lat, S.lon);
+      while (S.ring2.length > 3 && t - S.ring2[3] >= 12000) S.ring2.splice(0, 3);
+      F.active = act;
 
       if (S.mode === 'lift') {
         // the ride is often found to have ended some seconds ago: replay those seconds as the start of a run
@@ -655,7 +745,7 @@
       } else { liftWatch(F); if (S.mode !== 'lift') runStep(F); }
 
       var h = S.hist;
-      h.push([t, dt, gap ? 1 : 0, dStep, F.active ? 1 : 0, acc, s.lat, s.lon, S.alt, S.altGuess ? 1 : 0, S.sp]);
+      h.push([t, dt, gap ? 1 : 0, dStep, F.active ? 1 : 0, acc, s.lat, s.lon, S.alt, S.altGuess ? 1 : 0, S.sp, S.pk]);
       while (h.length && t - h[0][0] > P.HIST) h.shift();
 
       keepPoint(s, t);
@@ -665,16 +755,16 @@
 
     /* Feed the remembered samples after time t0 to the run finder again. */
     function replay(t0) {
-      var h = S.hist, alt = S.alt, ag = S.altGuess, sp = S.sp;
+      var h = S.hist, alt = S.alt, ag = S.altGuess, sp = S.sp, pk = S.pk;
       var G = { t: 0, dt: 0, gap: false, dStep: 0, active: false, acc: 10, prevT: 0, pLat: 0, pLon: 0, lat: 0, lon: 0 };
       for (var i = 0; i < h.length; i++) {
         var e = h[i];
         if (e[0] <= t0) continue;
         G.t = e[0]; G.dt = e[1]; G.gap = e[2] === 1; G.dStep = e[3]; G.active = e[4] === 1; G.acc = e[5]; G.lat = e[6]; G.lon = e[7];
-        S.alt = e[8]; S.altGuess = e[9] === 1; S.sp = e[10];
+        S.alt = e[8]; S.altGuess = e[9] === 1; S.sp = e[10]; S.pk = e[11];
         runStep(G);
       }
-      S.alt = alt; S.altGuess = ag; S.sp = sp;
+      S.alt = alt; S.altGuess = ag; S.sp = sp; S.pk = pk;
     }
 
     /* --- start, pause, resume, stop --- */
@@ -754,16 +844,18 @@
 
     /* --- reading it back --- */
 
-    function duration() {
-      var sum = 0;
+    /* now (optional): the screen's clock, so the time keeps running while no position comes in. Changes nothing. */
+    function duration(now) {
+      var sum = 0, last = S.now === null ? null : S.now;
+      if (num(now) && (last === null || now > last)) last = now;
       for (var i = 0; i < S.windows.length; i++) {
-        var w = S.windows[i], end = w[1] === null ? (S.now === null ? w[0] : S.now) : w[1];
+        var w = S.windows[i], end = w[1] === null ? (last === null ? w[0] : last) : w[1];
         if (end > w[0]) sum += end - w[0];
       }
       return sum;
     }
 
-    function totals() {
+    function totals(now) {
       var T = S.tot, runsN = T.runs, liftsN = T.lifts, vert = T.vert, dst = T.dist, top = T.top, move = T.move;
       var runT = T.runT, liftT = T.liftT, tall = T.tall, lng = T.long;
       if (S.mode === 'run') {
@@ -775,7 +867,7 @@
       } else if (S.mode === 'lift') {
         liftsN++; liftT += Math.max(0, S.lastT - S.cur.start);
       }
-      var dur = duration();
+      var dur = duration(now);
       return {
         runs: runsN, lifts: liftsN, vertical: r1(vert), distance: r1(dst), topSpeed: r2(top),
         avgSpeed: move > 0 ? r2(dst / move) : 0, duration: dur, runTime: runT, liftTime: liftT,
@@ -792,8 +884,9 @@
       return out;
     }
 
-    function state() {
-      var mode = 'idle', since = S.now, name = '', diff = null, live = S.eng === 'on';
+    function state(now) {
+      // a pause takes hold in the numbers once the samples reach it, but the screen shows it at once
+      var mode = 'idle', since = S.now, name = '', diff = null, live = S.eng === 'on' && S.status === 'recording';
       if (live && S.mode === 'lift') { mode = 'lift'; since = S.cur.start; name = S.cur.name; }
       else if (live && S.mode === 'run') {
         if (S.lastT - S.cur.lastAct <= P.SHOW_IDLE) {
@@ -806,7 +899,7 @@
       }
       return {
         status: S.status, mode: mode, since: since, name: name, diff: diff,
-        speed: live ? r2(S.sp) : 0, alt: S.alt === null ? null : r1(S.alt), totals: totals()
+        speed: live ? r2(S.sp) : 0, alt: S.alt === null ? null : r1(S.alt), totals: totals(now)
       };
     }
 
@@ -824,6 +917,14 @@
 
     // a day reopened against a newer map: lifts are matched again by id
     if (saved) {
+      // a day saved by an earlier version of this file may lack newer fields
+      if (!S.hist) S.hist = [];
+      [S.cur, S.proto].forEach(function (r) {
+        if (!r || r.type !== 'run') return;
+        var d = newRun(r.start);
+        Object.keys(d).forEach(function (k) { if (r[k] === undefined) r[k] = d[k]; });
+        if (!r.nb || r.nb.length !== r.nk.length) r.nb = r.nd.slice();
+      });
       if (S.mode === 'lift') {
         if (liftAt[S.cur.id] === undefined) { S.cur.li = -1; closeLift(S.cur.lastIn); }
         else S.cur.li = liftAt[S.cur.id];
@@ -865,7 +966,7 @@
   function iso(t) { return new Date(t).toISOString().replace(/\.\d+Z$/, 'Z'); }
 
   function gpx(json) {
-    var j = parse(json), pts = unpackTrack(j.track), wins = j.windows || [], tot = j.totals || {};
+    var j = parse(json), pts = unpackTrack(j.track), tot = j.totals || {};
     var t0 = pts.length ? pts[0][2] : (j.start || 0), day = iso(t0).slice(0, 10);
     var out = [
       '<?xml version="1.0" encoding="UTF-8"?>',
@@ -876,17 +977,18 @@
         (Math.round((tot.distance || 0) / 100) / 10) + ' km') + '</desc>',
       '<type>' + (j.sport === 'board' ? 'snowboarding' : 'skiing') + '</type>'
     ];
-    // one piece of track for each stretch of recording, so a pause is a break in the line
-    var w = 0, open = false;
-    for (var i = 0; i < pts.length; i++) {
-      var p = pts[i], moved = false;
-      while (w + 1 < wins.length && p[2] >= wins[w + 1][0]) { w++; moved = true; }
-      if (moved && open) { out.push('</trkseg>'); open = false; }
-      if (!open) { out.push('<trkseg>'); open = true; }
-      out.push('<trkpt lat="' + p[0].toFixed(6) + '" lon="' + p[1].toFixed(6) + '">' +
-        (p[3] === null ? '' : '<ele>' + p[3].toFixed(1) + '</ele>') + '<time>' + iso(p[2]) + '</time></trkpt>');
+    // one piece of track for each lift, run or stop, in order
+    var segs = j.segments || [];
+    for (var k = 0; k < segs.length; k++) {
+      var g = segs[k], a = Math.max(0, g.from | 0), b = Math.min(pts.length - 1, g.to | 0);
+      out.push('<trkseg>');
+      for (var i = a; i <= b; i++) {
+        var p = pts[i];
+        out.push('<trkpt lat="' + p[0].toFixed(6) + '" lon="' + p[1].toFixed(6) + '">' +
+          (p[3] === null ? '' : '<ele>' + p[3].toFixed(1) + '</ele>') + '<time>' + iso(p[2]) + '</time></trkpt>');
+      }
+      out.push('</trkseg>');
     }
-    if (open) out.push('</trkseg>');
     out.push('</trk>', '</gpx>');
     return out.join('\n') + '\n';
   }
