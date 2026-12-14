@@ -1,0 +1,62 @@
+/* Friends screen: only what the design kit does not already have. Every class starts with fr-. */
+
+/* the big "Share my location" switch: the whole card is the switch */
+.fr-share {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 84px; margin: 0 0 4px; padding: 14px 16px;
+  border: 0; border-radius: 20px; background: var(--k-well); color: var(--k-ink); text-align: left;
+  transition: background-color .15s;
+}
+.fr-share[aria-checked="true"] { background: var(--k-accent-tint); }
+.fr-share:active { background: var(--k-well-2); }
+.fr-share-t { flex: 1; min-width: 0; font-size: 19px; font-weight: 700; line-height: 1.2; }
+.fr-share-t small { display: block; margin-top: 4px; font-size: 14.5px; font-weight: 400; line-height: 1.35; color: var(--k-ink-2); }
+.fr-share .k-switch { width: 64px; height: 38px; border-radius: 19px; }
+.fr-share .k-switch::after { width: 32px; height: 32px; }
+.fr-share[aria-checked="true"] > .k-switch::after { transform: translateX(26px); }
+
+/* typing fields */
+.fr-input {
+  display: block; width: 100%; min-height: 54px; padding: 0 16px; border: 0; border-radius: 16px;
+  background: var(--k-well); color: var(--k-ink); font-size: 18px; font-weight: 600; outline: none;
+  -webkit-user-select: text; user-select: text;
+}
+.fr-input:focus { box-shadow: var(--k-focus); }
+.fr-input::placeholder { color: var(--k-ink-3); font-weight: 500; opacity: 1; }
+.fr-code-in { text-transform: uppercase; letter-spacing: .04em; }
+.fr-code-in::placeholder { text-transform: none; letter-spacing: 0; }
+.fr-err { min-height: 0; margin: 0 4px 10px; font-size: 15px; font-weight: 600; color: var(--k-red-ink); }
+.fr-err:empty { display: none; }
+
+/* colour picker */
+.fr-colors { display: flex; flex-wrap: wrap; gap: 10px; }
+.fr-color { position: relative; padding: 3px; border: 0; border-radius: 50%; background: none; }
+.fr-color::after { content: ""; position: absolute; inset: -3px; }
+.fr-color[aria-checked="true"] { box-shadow: 0 0 0 3px var(--k-ink); }
+
+/* the family code, big enough to read aloud */
+.fr-invite { display: flex; flex-direction: column; gap: 8px; }
+.fr-code-label { font-size: 14px; font-weight: 700; color: var(--k-ink-2); }
+.fr-code {
+  font-size: 26px; font-weight: 800; line-height: 1.2; letter-spacing: .03em; color: var(--k-ink);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.fr-invite.is-big .fr-code { font-size: 30px; }
+.fr-invite .k-btns { flex-direction: column; }
+.fr-invite-note { margin: 0 0 4px; font-size: 14.5px; color: var(--k-ink-2); }
+.fr-linkbox { margin-top: 4px; font-size: 14px; font-weight: 500; }
+
+/* list bits */
+.fr-dir { display: inline-flex; align-items: center; gap: 3px; }
+.fr-dir > span { display: inline-grid; color: var(--k-accent); }
+.k-item-lead.fr-red { color: var(--k-red-deep); }
+.fr-need { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.fr-intro { padding-top: 6px; }
+
+/* the markers on the map (the core's .fmark box is 0 by 0, the avatar sits on the point) */
+.fr-pin { cursor: pointer; }
+.fr-pin-in { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -16px); }
+.fr-pin-name {
+  margin-top: 4px; padding: 1px 7px; border-radius: 8px; background: var(--k-surface); color: var(--k-ink);
+  font-size: 12.5px; font-weight: 700; line-height: 1.35; white-space: nowrap; box-shadow: var(--k-shadow-1);
+}
+.fr-pin.is-stale .fr-pin-in { opacity: .55; }

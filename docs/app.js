@@ -1325,6 +1325,30 @@
     return html;
   }
 
+  var COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+  /* Which way a run faces: the direction you ski towards, from its top to its bottom. */
+  function facing(r) {
+    if (!r.pts || r.pts.length < 2) return '';
+    var a = r.pts[0], b = r.pts[r.pts.length - 1];
+    return COMPASS[Math.round(R.bearing(a[0], a[1], b[0], b[1]) / 45) % 8];
+  }
+  /* The runs you can start on from the top of a lift, hardest last. */
+  function runsFromTop(l) {
+    var E = S.data.graph.edges, seen = {}, out = [], start = [l.t];
+    S.net.adj[l.t].forEach(function (ei) { if (E[ei][2] === R.T_LINK) start.push(E[ei][1]); });
+    start.forEach(function (n) {
+      S.net.adj[n].forEach(function (ei) {
+        var e = E[ei];
+        if (e[2] !== R.T_RUN) return;
+        var r = S.data.runs[e[3]], key = (r.name || 'Connecting trail') + '|' + r.diff;
+        if (seen[key]) return;
+        seen[key] = 1;
+        out.push({ name: r.name || 'Connecting trail', diff: r.diff });
+      });
+    });
+    return out.sort(function (a, b) { return a.diff - b.diff || (a.name === 'Connecting trail') - (b.name === 'Connecting trail'); });
+  }
+
   function showInfo(f) {
     S.info = f;
     pin('info', f.lat, f.lon);
@@ -1336,8 +1360,9 @@
         runNotes(r) +
         '<div class="facts"><div>Length<b>' + (r.len ? metres(r.len) : '–') + '</b></div><div>Drops<b>' + (r.top != null ? (r.top - r.bottom) + ' m' : '–') + '</b></div>' +
         '<div>Average slope<b>' + (r.avgDeg != null ? 'about ' + Math.round(r.avgDeg) + '°' : '–') + '</b></div>' +
-        '<div>Flat parts<b>' + (r.flat >= 60 ? 'about ' + metres(r.flat) : 'none found') + '</b></div></div>' +
-        '<p class="fine" style="margin:0 2px 8px">' + esc(r.resort || '') + (r.lit ? ' · lit at night' : '') + '. Slope and flat parts are worked out from height data, so treat them as a guide.</p>';
+        '<div>Flat parts<b>' + (r.flat >= 60 ? 'about ' + metres(r.flat) : 'none found') + '</b></div>' +
+        (facing(r) ? '<div>Faces<b>' + facing(r) + '</b></div>' : '') + (r.resort ? '<div>Resort<b>' + esc(r.resort) + '</b></div>' : '') + '</div>' +
+        '<p class="fine" style="margin:0 2px 8px">' + (r.lit ? 'Lit at night. ' : '') + 'Slope and flat parts are worked out from height data, so treat them as a guide.</p>';
       if (r.id) btns += '<button class="big ghost" data-act="close-run" type="button">' + (closed ? 'Mark open again' : 'Closed today') + '</button>';
     } else if (f.kind === 'lift') {
       var l = f.lift, lc = !!S.closed.lifts[l.id], li = S.data.lifts.indexOf(l), tw = topWarning(li);
@@ -1348,6 +1373,13 @@
         '<div class="facts"><div>Ride<b>about ' + Math.round(l.minutes) + ' min</b></div><div>Climbs<b>' + (l.topEle - l.bottomEle) + ' m</b></div>' +
         '<div>Type<b>' + esc(l.type === 'gondola' ? 'Gondola' : l.type === 'mixed_lift' ? 'Chair + gondola' : l.type === 'magic_carpet' ? 'Magic carpet' : 'Chairlift') + (l.seats ? ', ' + esc(l.seats) + ' seats' : '') + '</b></div>' +
         '<div>Top at<b>' + l.topEle + ' m</b></div></div>' +
+        (function () {
+          var list = l.resort === 'Moiwa' ? [] : runsFromTop(l);
+          if (!list.length) return '';
+          return '<h3>From the top you can take</h3><div class="k-chips" style="flex-wrap:wrap">' + list.slice(0, 8).map(function (x) {
+            return '<span class="k-chip"><i class="k-line" style="background:' + COLOR[x.diff] + '"></i>' + esc(x.name) + (x.diff > S.level ? ' (above your level)' : '') + '</span>';
+          }).join('') + '</div>';
+        })() +
         '<p class="fine" style="margin:0 2px 8px">' + esc(l.resort) + (l.resort === 'Moiwa' ? ' is a separate resort: the Niseko United pass does not cover it.' : '') + (l.down ? ' You can ride this one down as well.' : '') + '</p>';
       btns += '<button class="big ghost" data-act="close-lift" type="button">' + (lc ? 'Mark open again' : 'Closed today') + '</button>';
     } else {
