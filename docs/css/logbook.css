@@ -1,0 +1,90 @@
+/* Logbook: only what the design kit (kit.css) does not have. Every class starts with lb-. */
+.lb > * + .k-card, .lb > .k-card + * { margin-top: 12px; }
+.lb > .k-stats + .k-stats, .lb > .k-stats + .k-card { margin-top: 8px; }
+.lb-sub { margin-top: -4px; }
+.lb-tags { margin: 0 2px 8px; }
+.lb-note { margin: 0 0 10px; padding: 10px 14px; border-radius: 14px; background: var(--k-warn-tint); color: var(--k-ink); font-size: 15.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lb-store { margin-top: 12px; font-weight: 500; font-size: 15px; }
+
+/* the big numbers */
+.lb-top .k-stat.is-hero { padding: 4px 12px 10px; }
+button.k-stat { border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.k-stat .k-stat-label::after { content: "›"; margin-left: auto; font-size: 18px; line-height: 1; color: var(--k-accent); }
+button.k-stat:active { background: var(--k-well-2); }
+.lb-stats-3 .k-stat { background: rgba(255, 255, 255, .72); }
+.lb-stats-3 .k-stat-value { font-size: 21px; }
+.lb-alltime { margin: 10px 4px 0; font-size: 14.5px; line-height: 1.45; color: var(--k-ink-2); }
+.lb-alltime b { color: var(--k-ink); margin-right: 4px; }
+
+/* the list of days: a little date tile */
+.lb-date { flex-direction: column; gap: 0; width: 44px; height: 46px; line-height: 1; color: var(--k-ink); }
+.lb-date b { font-size: 19px; font-weight: 800; }
+.lb-date small { margin-top: 2px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--k-red-ink); }
+.k-item-sub .k-chip { vertical-align: 1px; margin-right: 2px; }
+
+/* replay */
+.lb-rp-row { display: flex; align-items: center; gap: 12px; }
+.lb-rp-read { flex: 1; min-width: 0; }
+.lb-rp-read b { display: block; font-size: 26px; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.lb-rp-read span { display: flex; align-items: center; gap: 7px; margin-top: 2px; font-size: 15px; font-weight: 600; color: var(--k-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-rp-read .k-mark { width: 12px; height: 12px; }
+.lb-rp-read .k-mark.is-lift { width: 13px; height: 13px; border-width: 3px; }
+.lb-rp-nums { display: flex; gap: 18px; margin: 2px 2px 10px; font-size: 14.5px; color: var(--k-ink-2); }
+.lb-rp-nums b { font-size: 18px; color: var(--k-ink); font-variant-numeric: tabular-nums; }
+.lb-range { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 6px 0 2px; background: transparent; }
+.lb-range::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--k-well-2); }
+.lb-range::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(16, 42, 84, .12), 0 2px 6px rgba(16, 42, 84, .3); }
+.lb-range::-moz-range-track { height: 6px; border-radius: 3px; background: var(--k-well-2); }
+.lb-range::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(16, 42, 84, .3); }
+.lb-rp-speeds > button { min-height: 44px; font-variant-numeric: tabular-nums; }
+.lb-marker { pointer-events: none; }
+.lb-dot { display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--k-accent); box-shadow: 0 0 0 4px #fff, 0 2px 10px rgba(15, 27, 45, .45); }
+
+/* timeline: whole steps are buttons */
+.lb-steps .k-step { cursor: pointer; }
+.lb-steps .k-step:active { background: var(--k-well-2); }
+.lb-steps .k-step-body b + .k-chip { margin-left: 4px; vertical-align: 2px; }
+.lb-steps .k-step-body .lb-also { display: block; margin-top: 1px; font-size: 14px; color: var(--k-ink-2); }
+.lb-steps .k-step-meta small { display: block; font-size: 12.5px; font-weight: 500; color: var(--k-ink-3); }
+.lb-steps .k-step-node .k-icon { width: 17px; height: 17px; }
+.k-step.lb-step-idle { --c: #9aa9bb; }
+.k-step.lb-step-idle::before { width: 2px; left: 24px; background: repeating-linear-gradient(var(--c) 0 3px, transparent 3px 7px); }
+.k-step.lb-step-none { --c: var(--k-ink-3); }
+
+/* best of the day, time split */
+.lb-best-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--k-warn-tint); color: var(--k-warn-ink); }
+.lb-split .k-split { height: 14px; border-radius: 7px; }
+.k-split > .lb-split-idle { background: #c3cdd9; }
+.lb-split-key { display: grid; gap: 6px; margin-top: 12px; font-size: 15px; color: var(--k-ink-2); }
+.lb-split-key span { display: flex; align-items: center; gap: 9px; }
+.lb-split-key b { margin-left: auto; color: var(--k-ink); font-variant-numeric: tabular-nums; }
+.lb-split-key i, .lb-chart-key i { flex: none; width: 12px; height: 12px; border-radius: 4px; }
+.lb-key-run { background: var(--k-green); }
+.lb-key-lift { background: var(--k-lift); }
+.lb-key-idle { background: #c3cdd9; }
+
+/* charts */
+.lb-chart { cursor: crosshair; }
+.lb-chart-card .k-card-head { margin-bottom: 6px; }
+.lb-chart-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; font-size: 13.5px; color: var(--k-ink-2); }
+.lb-chart-key span { display: inline-flex; align-items: center; gap: 6px; }
+.lb-chart-key .lb-key-lift { background: #e3e7ee; box-shadow: inset 0 0 0 1px #c9d1dc; }
+.lb-chart-key .lb-key-run { background: linear-gradient(90deg, var(--k-green) 0 50%, var(--k-red) 50%); }
+
+/* buttons at the end */
+.lb-actions { margin-top: 12px; }
+.lb-actions + .lb-actions { margin-top: 8px; }
+.lb-actions .k-btn { font-size: 16px; padding: 8px 12px; }
+
+/* pop-ups: the share picture and the name form */
+.lb-modal .k-modal-card { max-height: calc(100vh - 32px); overflow-y: auto; }
+.lb-card-img { display: block; width: 100%; max-height: 52vh; object-fit: contain; margin: 0 0 12px; border-radius: 18px; box-shadow: var(--k-shadow-1); background: #fff; }
+.lb-small { margin-bottom: 14px; font-size: 14.5px; }
+.lb-field { display: block; margin: 0 0 14px; }
+.lb-field span { display: block; margin: 0 2px 6px; font-size: 15px; font-weight: 700; color: var(--k-ink-2); }
+.lb-field input, .lb-field textarea {
+  display: block; width: 100%; min-height: 48px; padding: 11px 14px; border: 0; border-radius: 14px; background: var(--k-well);
+  font-size: 17px; line-height: 1.35; color: var(--k-ink); resize: vertical;
+}
+.lb-field input:focus, .lb-field textarea:focus { outline: none; box-shadow: var(--k-focus); }
+.lb-row-place { font-size: 13.5px; color: var(--k-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
