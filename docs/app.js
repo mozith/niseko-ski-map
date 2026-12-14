@@ -612,7 +612,7 @@
       list += '<li class="' + cls + '"><span class="n">' + (i + 1) + '</span><span class="t">' + x.t + '</span><span class="m">' + left + '</span></li>';
     });
     html = '<div class="head"><h2>' + title + '</h2><button class="x" data-act="end" type="button">End</button></div>' +
-      '<p class="sub">About ' + plan.minutes + ' min · ' + metres(plan.skiMetres) + ' of skiing · ' + plan.steps.length + ' steps' +
+      '<p class="sub">About ' + plan.minutes + ' min · ' + metres(plan.skiMetres) + ' of skiing · ' + (plan.steps.length === 1 ? '1 step' : plan.steps.length + ' steps') +
       (r.walkIn ? ' · starts ' + metres(r.walkIn) + ' from you' : '') + '</p>' +
       verdict(plan) +
       (r.goal.lift != null && topWarning(r.goal.lift) ? '<p class="verdict bad">Careful: ' + topWarning(r.goal.lift).toLowerCase() + '. Getting to this lift is fine; riding it is not.</p>' : '') +

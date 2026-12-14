@@ -1,7 +1,7 @@
 /* Keeps a copy of the app on the phone so it still opens with weak or no signal.
    Online: always fetch the newest files (and refresh the copy). Offline or slow: use the copy. */
-var CACHE = 'easyway-v2';
-var FILES = ['./', 'index.html', 'style.css?v=2', 'app.js?v=2', 'route.js?v=2', 'data.json', 'hillshade.json',
+var CACHE = 'easyway-v3';
+var FILES = ['./', 'index.html', 'style.css?v=3', 'app.js?v=3', 'route.js?v=3', 'data.json', 'hillshade.json',
   'hillshade.png', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', function (e) {
