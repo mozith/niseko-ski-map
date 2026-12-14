@@ -81,7 +81,7 @@ Ski.keepAwake(true|false)                  // screen wake lock
 Ski.startGPS()                             // ask for location (call from a tap)
 Ski.info({ kind: 'run'|'lift'|'spot', ... })     // open the core's details card
 Ski.open('lifts'|'search'|'look'|'settings'|'key'|'food'|'toilets'|'patrol', arg)   // open one of the core's own panels
-Ski.liftCounts()                           // { 'Grand Hirafu': { total, open, closed, unknown }, ... } from the live lift feed
+Ski.liftCounts()                           // { 'Grand Hirafu': { total, open, closed, waiting, unknown }, ... } from the live lift feed (waiting = on standby)
 Ski.test.pos({ lat, lon, alt, speed, acc, t })   // for tests only: feed a fake GPS position
 ```
 Map layer ids you can place your own layers before: `roads-case` (above ground and forest), `route-halo` (just under the runs), `runs-casing`, `lifts-line`, `lift-ends`, `route-dots`, `buildings`, `runs-label` (first label layer).

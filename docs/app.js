@@ -79,10 +79,17 @@
     var row = liveOn() && l.live ? S.live.lifts[l.live[0] + ':' + l.live[1]] : null;
     if (!row) return { code: 'unknown', text: '' };
     var c = row.comment || '', note = c.length > 3 && norm(c) !== norm(row.name) && norm(c) !== norm(l.name) ? c : '';
-    if (row.status === 'OPEN') return { code: 'open', text: 'Open' + (row.end_time ? ' until ' + row.end_time : ''), note: note };
-    if (row.status === 'SUSPENDED') return { code: 'off', text: 'Not running', note: note };
-    if (inHours(row)) return { code: 'closed', text: 'Closed right now', note: note };
-    return { code: 'night', text: 'Closed for the day' + (row.start_time ? ', opens ' + row.start_time : ''), note: note };
+    // The feed's words for lifts (seen 15 Dec 2026): OPERATING, STANDBY, SUSPENDED, TODAY_CLOSED; OPEN and CLOSED too.
+    // Only a lift the feed clearly calls closed is left out of routes. A word we do not know never blocks a route.
+    var st = String(row.status || '').toUpperCase();
+    if (st === 'OPEN' || st === 'OPERATING' || st === 'RUNNING') return { code: 'open', text: 'Running' + (row.end_time ? ' until ' + row.end_time : ''), note: note };
+    if (st === 'SUSPENDED') return { code: 'off', text: 'Not running', note: note };
+    if (st === 'STANDBY' || st === 'HOLD' || st === 'PREPARING') return { code: 'wait', text: 'On standby, not moving yet' + (row.start_time ? ' (due ' + row.start_time + ')' : ''), note: note };
+    if (st === 'TODAY_CLOSED' || st === 'CLOSED') {
+      if (inHours(row)) return { code: 'closed', text: 'Closed today', note: note };
+      return { code: 'night', text: 'Closed for the day' + (row.start_time ? ', opens ' + row.start_time : ''), note: note };
+    }
+    return { code: 'unknown', text: '' };
   }
   /* Works out which lifts the way-finder must avoid, and today's notes on runs. */
   function recheck() {
@@ -120,6 +127,7 @@
   }
   function fetchLive() {
     if (!S.useLive || !S.data || document.visibilityState === 'hidden') return;
+    S.liveLoading = true;
     var jobs = [];
     [390, 379, 394, 393].forEach(function (a) {
       jobs.push(getJSON(LIVE_URL + 'lift&skiareaId=' + a).then(function (j) { return { area: a, type: 'lift', rows: j.results || [] }; }));
@@ -138,9 +146,11 @@
       });
       var before = liveSignature();
       if (got) S.live = { ok: true, at: Date.now(), lifts: Object.assign({}, S.live.lifts, lifts), runs: Object.assign({}, S.live.runs, runs) };
+      S.liveLoading = false;
       recheck();
       refresh();
       emit('live', S.live);
+      if (S.view === 'lifts') { var keep = $('sheet-body').scrollTop; showLifts(); $('sheet-body').scrollTop = keep; }
       if (liveSignature() !== before) {
         updateStatus();
         if (S.route && goTo(S.route.goal, true)) toast('Lift status changed: your way was worked out again.');
@@ -149,6 +159,7 @@
   }
   function liveLine() {
     if (!S.useLive) return 'Live lift status is switched off in settings.';
+    if (!liveOn() && S.liveLoading) return 'Checking live lift status\u2026';
     if (!liveOn()) return 'Live lift status is not available right now, so every lift is treated as running. Check the lift boards.';
     var d = new Date(S.live.at), mm = d.getMinutes();
     return 'Lift status: Niseko United feed, checked ' + d.getHours() + ':' + (mm < 10 ? '0' : '') + mm + '.';
@@ -1018,8 +1029,8 @@
       d.lifts.forEach(function (l, i) {
         if (l.resort !== res) return;
         var st = l._state || { code: 'unknown', text: '' }, tw = topWarning(i);
-        var chip = st.code === 'open' ? '<i class="k-chip is-open">Open</i>' : st.code === 'night' ? '<i class="k-chip">Closed for the day</i>' : st.code === 'unknown' ? '<i class="k-chip">No status</i>' : '<i class="k-chip is-closed">' + (st.code === 'off' ? 'Not running' : 'Closed') + '</i>';
-        var sub = (st.code === 'open' || st.code === 'night' ? st.text : st.note || st.text || 'Check the lift boards') + (tw && l._state && st.code !== 'off' ? ' · no easy way down from the top' : '');
+        var chip = st.code === 'open' ? '<i class="k-chip is-open">Running</i>' : st.code === 'wait' ? '<i class="k-chip">Standby</i>' : st.code === 'night' ? '<i class="k-chip">Closed for the day</i>' : st.code === 'unknown' ? '<i class="k-chip">No status</i>' : '<i class="k-chip is-closed">' + (st.code === 'off' ? 'Not running' : 'Closed') + '</i>';
+        var sub = (st.code === 'open' || st.code === 'night' || st.code === 'wait' ? st.text : st.note || st.text || 'Check the lift boards') + (tw && l._state && st.code !== 'off' ? ' · no easy way down from the top' : '');
         rows += '<button type="button" class="row' + (tw ? ' bad' : '') + '" data-liftinfo="' + i + '"><span class="k-row-icon">' + icon(l.type === 'gondola' || l.type === 'mixed_lift' ? 'gondola' : 'chairlift', 22) + '</span><span class="t"><b>' + esc(l.name) + '</b><span>' + esc(sub) + '</span></span><span class="m">' + chip + '</span></button>';
       });
       html += '<h3>' + res + '</h3><div class="rows">' + rows + '</div>';
@@ -1121,9 +1132,9 @@
       var out = {};
       S.data.lifts.forEach(function (l) {
         if (l.resort === 'Moiwa') return;
-        var r = out[l.resort] = out[l.resort] || { total: 0, open: 0, closed: 0, unknown: 0 }, c = (l._state || {}).code;
+        var r = out[l.resort] = out[l.resort] || { total: 0, open: 0, closed: 0, waiting: 0, unknown: 0 }, c = (l._state || {}).code;
         r.total++;
-        if (c === 'open') r.open++; else if (c === 'closed' || c === 'off' || c === 'night') r.closed++; else r.unknown++;
+        if (c === 'open') r.open++; else if (c === 'closed' || c === 'off' || c === 'night') r.closed++; else if (c === 'wait') r.waiting++; else r.unknown++;
       });
       return out;
     },
@@ -1274,7 +1285,7 @@
         : (p && p.rideDown ? 'Includes a gondola ride down · ' : '') + 'via ' + via;
       if (here) sub = via;
       if (isTrap) { sub = topWarning(x.i); bad = true; }
-      else if (!bad && l._state && (l._state.code === 'open' || l._state.code === 'night')) sub += ' · ' + l._state.text;
+      else if (!bad && l._state && (l._state.code === 'open' || l._state.code === 'night' || l._state.code === 'wait')) sub += ' · ' + l._state.text;
       return '<button class="row' + (bad ? ' bad' : '') + '" data-lift="' + x.i + '" type="button"><i class="sw lift"></i><span class="t"><b>' + esc(l.name) + '</b><span>' + esc(sub) + '</span></span>' +
         '<span class="m">' + (here ? '' : p.minutes + ' min') + '<span>' + esc(l.resort) + '</span></span></button>';
     }
@@ -1313,7 +1324,7 @@
     var st = l._state || { code: 'unknown' };
     if (l.resort === 'Moiwa') return '';
     if (st.code === 'unknown') return '<p class="verdict note">No live status for this lift right now. Check the lift boards.</p>';
-    var cls = st.code === 'open' ? 'good' : st.code === 'night' ? 'note' : 'bad';
+    var cls = st.code === 'open' ? 'good' : st.code === 'night' || st.code === 'wait' ? 'note' : 'bad';
     return '<p class="verdict ' + cls + '">' + esc(st.text) + (st.note ? '. ' + esc(st.note) : '') + '</p>';
   }
   function runNotes(r) {

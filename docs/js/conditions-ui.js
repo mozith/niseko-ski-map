@@ -205,6 +205,7 @@
       main = c.open + ' of ' + c.total + ' lifts running';
       var bits = [];
       if (c.closed) bits.push(c.closed + ' closed');
+      if (c.waiting) bits.push(c.waiting + ' on standby');
       if (c.unknown) bits.push(c.unknown + ' with no status');
       sub = (bits.length ? bits.join(', ') + '. ' : '') + 'Tap to see each lift.';
     }
