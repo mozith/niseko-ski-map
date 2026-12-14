@@ -1,0 +1,103 @@
+{
+ "what": "Slope steepness overlay. No tint means flat or gentle.",
+ "tiles": "slope/{z}/{x}/{y}.png",
+ "tileSize": 256,
+ "bounds": [
+  140.6,
+  42.82,
+  140.72,
+  42.9
+ ],
+ "minzoom": 12,
+ "maxzoom": 14,
+ "covered": [
+  140.537109375,
+  42.811521745097885,
+  140.80078125,
+  42.940339233631825
+ ],
+ "tileRanges": {
+  "14": {
+   "x": [
+    14590,
+    14596
+   ],
+   "y": [
+    6026,
+    6031
+   ]
+  },
+  "13": {
+   "x": [
+    7295,
+    7298
+   ],
+   "y": [
+    3013,
+    3015
+   ]
+  },
+  "12": {
+   "x": [
+    3647,
+    3649
+   ],
+   "y": [
+    1506,
+    1507
+   ]
+  }
+ },
+ "cellMetres": 7.0,
+ "bands": [
+  {
+   "from": 0,
+   "to": 8,
+   "color": "#ffffff",
+   "alpha": 0.0,
+   "label": "Flat or gentle",
+   "who": "Easy ground, no tint on the map"
+  },
+  {
+   "from": 8,
+   "to": 15,
+   "color": "#3fae5a",
+   "alpha": 0.3,
+   "label": "Gentle slope",
+   "who": "Comfortable for beginners"
+  },
+  {
+   "from": 15,
+   "to": 22,
+   "color": "#f2a31b",
+   "alpha": 0.42,
+   "label": "Getting steep",
+   "who": "Like a red run. Confident turns needed"
+  },
+  {
+   "from": 22,
+   "to": 30,
+   "color": "#e0392b",
+   "alpha": 0.5,
+   "label": "Steep",
+   "who": "Like a black run. Not for learners"
+  },
+  {
+   "from": 30,
+   "to": 90,
+   "color": "#7a2f9b",
+   "alpha": 0.58,
+   "label": "Very steep",
+   "who": "Experts only"
+  }
+ ],
+ "share": [
+  41.6,
+  21.3,
+  14.9,
+  13.5,
+  8.6
+ ],
+ "note": "From a 10 m height grid. Narrow tracks cut across a steep slope show as steep.",
+ "source": "Height data: Geospatial Information Authority of Japan (GSI) elevation tiles"
+}

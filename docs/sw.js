@@ -1,16 +1,23 @@
 /* Keeps a copy of the app on the phone so it still opens with weak or no signal.
    App files: fetch the newest when online (and refresh the copy); offline or slow, use the copy.
    Map pictures (satellite, street): keep each one after its first use, so places you have looked at still show. */
-var CACHE = 'easyway-v4';
+var CACHE = 'easyway-v5';
 var TILES = 'easyway-tiles-1';
 var TILE_HOSTS = ['cyberjapandata.gsi.go.jp', 'tile.openstreetmap.org'];
-var FILES = ['./', 'index.html', 'style.css?v=4', 'app.js?v=4', 'route.js?v=4', 'data.json', 'scene.json',
+var V = '?v=5';
+var FILES = ['./', 'index.html', 'style.css' + V, 'css/kit.css' + V, 'app.js' + V, 'route.js' + V,
+  'js/icons.js' + V, 'js/conditions-core.js' + V, 'js/record-core.js' + V, 'js/friends-core.js' + V,
+  'js/conditions-ui.js' + V, 'js/logbook.js' + V, 'js/record-ui.js' + V, 'js/friends-ui.js' + V,
+  'data.json', 'scene.json', 'contours.json', 'slope/legend.json',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png',
   'fonts/Noto%20Sans%20Medium/0-255.pbf', 'fonts/Noto%20Sans%20Italic/0-255.pbf',
   'fonts/Noto%20Sans%20Medium/12288-12543.pbf', 'fonts/Noto%20Sans%20Italic/12288-12543.pbf'];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
+  // one missing file must not stop the rest from being saved
+  e.waitUntil(caches.open(CACHE).then(function (c) {
+    return Promise.all(FILES.map(function (f) { return c.add(f).catch(function () { /* skip it */ }); }));
+  }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {

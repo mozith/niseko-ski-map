@@ -1,0 +1,8 @@
+# The packed copy of the web app. Xcode makes it again from ../docs at every build.
+web/
+# Xcode's own working files
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Niseko Easy Way (3D version, 15 Dec)</title>
+<meta name="description" content="Unofficial Niseko United map: where you are, which run you're on, and the easy way to the next lift.">
+<meta name="theme-color" content="#f4f1ea">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Easy Way">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<link rel="icon" type="image/png" href="../icon-180.png">
+<link rel="stylesheet" href="../vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css?c=2">
+</head>
+<body>
+<div id="map" aria-label="Ski map"></div>
+
+<div id="top">
+  <button id="status" class="pill" type="button" aria-live="polite">Loading the map…</button>
+  <button id="btn-settings" class="round" type="button" aria-label="Settings">
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h8M16 17h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="16" cy="7" r="2" fill="currentColor"/><circle cx="8" cy="12" r="2" fill="currentColor"/><circle cx="14" cy="17" r="2" fill="currentColor"/></svg>
+  </button>
+</div>
+
+<div id="side">
+  <button id="btn-locate" class="round" type="button" aria-label="Show where I am">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="6.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <button id="btn-view" class="round small extra" type="button" aria-label="Switch between mountain view and flat view">3D</button>
+  <button id="btn-look" class="round small extra" type="button" aria-label="Map look">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4 3 9l9 5 9-5-9-5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m3 14 9 5 9-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="btn-key" class="round small extra" type="button" aria-label="What the colours mean">?</button>
+</div>
+
+<div id="toast" hidden></div>
+
+<section id="sheet" aria-label="Directions">
+  <div id="sheet-idle">
+    <button id="btn-whereto" class="big" type="button">Where to?</button>
+    <button id="btn-level" class="chip-btn" type="button"></button>
+  </div>
+  <div id="sheet-body" hidden></div>
+</section>
+
+<div id="welcome" class="modal">
+  <div class="card">
+    <h1>Niseko Easy Way</h1>
+    <p class="lead">See where you are, which run you're on, and the easy way to the next lift.</p>
+    <div class="field">
+      <div class="label">Runs I'm happy on</div>
+      <div class="seg" id="w-level">
+        <button type="button" data-v="0"><i class="sw d0"></i>Green only</button>
+        <button type="button" data-v="1"><i class="sw d0"></i><i class="sw d1"></i>Green + red</button>
+        <button type="button" data-v="3">All</button>
+      </div>
+    </div>
+    <div class="field">
+      <div class="label">I'm on</div>
+      <div class="seg" id="w-ride">
+        <button type="button" data-v="ski">Skis</button>
+        <button type="button" data-v="board">Snowboard</button>
+      </div>
+    </div>
+    <button id="btn-start" class="big" type="button">Start and show where I am</button>
+    <button id="btn-browse" class="link" type="button">Just look at the map</button>
+    <p class="fine">Your location stays on this phone. This is not the official map: it can be wrong, and lifts or runs may be closed. Always follow the signs and ski patrol.</p>
+  </div>
+</div>
+
+<script src="../vendor/maplibre-gl.js"></script>
+<script src="../route.js?c=2"></script>
+<script src="app.js?c=2"></script>
+</body>
+</html>

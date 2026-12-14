@@ -1,0 +1,91 @@
+/* Snow and weather screen: only what the shared styles do not cover. Every class starts with cx-. */
+.cx { --cx-ink: #14213d; --cx-soft: #5b6b85; --cx-line: #e3e8f0; --cx-tint: #eef3fb; --cx-blue: #1667e0; --cx-warn: #b3151b; color: var(--cx-ink); }
+.cx h3 { margin-top: 16px; }
+.cx .cx-fine { margin: 6px 2px 0; }
+
+/* resort picker */
+.cx .cx-pick { margin: 2px 0 10px; }
+.cx .cx-pick button { min-height: 46px; font-size: 15px; padding: 4px 2px; white-space: nowrap; }
+
+/* the answer */
+.cx .cx-answer { display: flex; gap: 10px; align-items: center; font-size: 19px; line-height: 1.25; font-weight: 700; padding: 12px 14px; margin-bottom: 8px; }
+.cx-answer-icon { flex: none; display: grid; place-items: center; }
+.cx-also { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.cx-also li { display: flex; gap: 8px; align-items: flex-start; font-size: 15.5px; font-weight: 600; }
+.cx-also-icon { flex: none; display: grid; place-items: center; height: 21px; color: var(--cx-soft); }
+.cx .cx-old { display: flex; gap: 10px; align-items: center; font-weight: 500; font-size: 15px; }
+.cx .cx-old > span { flex: 1; }
+.cx-btn { flex: none; min-height: 44px; border-radius: 12px; border: 1.5px solid var(--cx-ink); background: #fff; font-weight: 700; font-size: 15px; padding: 6px 12px; }
+
+/* now: bottom and top */
+.cx-now { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cx-place { border: 1.5px solid var(--cx-line); border-radius: 14px; background: #fff; padding: 10px 12px; min-width: 0; }
+.cx-place-name { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--cx-soft); }
+.cx-place-name b { color: var(--cx-ink); font-size: 15.5px; }
+.cx-place-main { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.cx-place-icon { flex: none; display: grid; place-items: center; color: var(--cx-blue); }
+.cx-temp { font-size: 30px; font-weight: 700; letter-spacing: -.01em; line-height: 1.1; white-space: nowrap; }
+.cx-sky { font-size: 15px; font-weight: 600; margin: 2px 0 6px; }
+.cx-dl { margin: 0; display: grid; gap: 3px; }
+.cx-dl div { display: flex; justify-content: space-between; gap: 6px; font-size: 14px; }
+.cx-dl dt { color: var(--cx-soft); }
+.cx-dl dd { margin: 0; font-weight: 700; white-space: nowrap; }
+
+/* snow amounts */
+.cx-snow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cx-snow div { border: 1.5px solid var(--cx-line); border-radius: 12px; background: #fff; padding: 8px 8px; font-size: 13px; color: var(--cx-soft); min-width: 0; }
+.cx-snow div b { display: block; font-size: 19px; color: var(--cx-ink); white-space: nowrap; }
+.cx-snow div.has { background: var(--cx-tint); border-color: #c9dbf7; }
+.cx-snow div.has b { color: var(--cx-blue); }
+
+/* the next hours */
+.cx-hours { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; margin-right: -12px; padding-right: 12px; outline: none; }
+.cx-hours::-webkit-scrollbar { display: none; }
+.cx-hour { flex: 0 0 62px; display: flex; flex-direction: column; align-items: center; gap: 3px; border: 1.5px solid var(--cx-line); border-radius: 12px; background: #fff; padding: 8px 2px; }
+.cx-hour.is-now { border-color: var(--cx-ink); }
+.cx-hour-t { font-size: 13px; font-weight: 600; color: var(--cx-soft); }
+.cx-hour.is-now .cx-hour-t { color: var(--cx-ink); font-weight: 700; }
+.cx-hour-i { display: grid; place-items: center; height: 28px; color: var(--cx-blue); }
+.cx-hour-temp { font-size: 18px; font-weight: 700; }
+.cx-hour-snow, .cx-hour-gust { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--cx-soft); white-space: nowrap; }
+.cx-hour-snow.has { color: var(--cx-blue); font-weight: 700; }
+.cx-hour-gust.is-strong { color: var(--cx-warn); font-weight: 700; }
+
+/* the next 7 days */
+.cx-days { display: grid; gap: 6px; }
+.cx-day { display: grid; grid-template-columns: 30px 1fr auto; column-gap: 10px; row-gap: 6px; align-items: center; border: 1.5px solid var(--cx-line); border-radius: 12px; background: #fff; padding: 8px 12px; }
+.cx-day-i { display: grid; place-items: center; color: var(--cx-blue); }
+.cx-day-name, .cx-day-temp { min-width: 0; }
+.cx-day-name b, .cx-day-temp b { display: block; font-size: 16px; white-space: nowrap; }
+.cx-day-name span, .cx-day-temp span { display: block; font-size: 13px; color: var(--cx-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-day-temp { text-align: right; }
+.cx-day-snow { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
+.cx-bar { flex: 1; display: block; height: 8px; border-radius: 4px; background: var(--cx-tint); overflow: hidden; }
+.cx-bar i { display: block; height: 100%; border-radius: 4px; background: var(--cx-blue); }
+.cx-day-snow b { flex: none; min-width: 48px; text-align: right; font-size: 14px; color: var(--cx-soft); font-weight: 600; }
+.cx-day-snow b.has { color: var(--cx-blue); font-weight: 700; }
+
+/* lifts and resort facts */
+.cx-chev { color: var(--cx-soft); display: grid; place-items: center; }
+.cx-runs { display: grid; gap: 0; border: 1.5px solid var(--cx-line); border-radius: 12px; background: #fff; padding: 2px 12px; }
+.cx-run { display: flex; align-items: center; gap: 6px; min-height: 40px; font-size: 15px; }
+.cx-run + .cx-run { border-top: 1px solid var(--cx-line); }
+.cx-run-name { flex: 1; font-weight: 600; }
+.cx-run-n { color: var(--cx-soft); font-size: 14px; }
+.cx-run b { min-width: 62px; text-align: right; }
+.cx .cx-long { margin: 8px 2px 0; }
+.cx .cx-long b { color: var(--cx-ink); }
+
+/* foot */
+.cx-foot { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--cx-line); }
+.cx-sun { display: flex; gap: 18px; font-size: 15px; color: var(--cx-soft); }
+.cx-sun span { display: inline-flex; align-items: center; gap: 6px; }
+.cx-sun b { color: var(--cx-ink); }
+.cx-credit { color: var(--cx-blue); text-decoration: underline; }
+
+/* waiting and failing */
+.cx-wait { padding: 26px 8px 20px; }
+.cx-wait-icon { display: grid; place-items: center; color: var(--cx-blue); margin-bottom: 8px; animation: cx-breathe 1.8s ease-in-out infinite; }
+@keyframes cx-breathe { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .cx-wait-icon { animation: none; } }
+.cx-fail { padding: 18px 8px 8px; }
