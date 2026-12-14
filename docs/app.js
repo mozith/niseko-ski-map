@@ -1,11 +1,19 @@
-/* Niseko Easy Way: the screen. Draws the map, follows your location, and shows the way. */
+/* Niseko Easy Way: the screen. Draws the map, follows your location, and shows the way.
+   The map is drawn with MapLibre: real satellite or street tiles, tilted over 3D terrain so it
+   reads like the resort's trail map (uphill at the top), with pinch, turn and tilt like Google Maps. */
 (function () {
   'use strict';
   var R = window.SkiRoute;
   var DIFF = ['Green', 'Red', 'Black', 'Expert'];
-  var COLOR = ['#17884a', '#d1272c', '#15130f', '#15130f'];
+  var COLOR = ['#17a352', '#e02b30', '#15130f', '#15130f'];
+  var TEXT = ['#0b5a2e', '#a2191d', '#15130f', '#15130f'];
   var LIFT_COLOR = '#27355f';
   var LEVEL_NAME = { 0: 'Green only', 1: 'Green + red', 3: 'All runs' };
+  var SUMMIT = { lat: 42.8750, lon: 140.6590 };          // top of Mt Niseko Annupuri
+  var BASE = location.origin + location.pathname.replace(/[^\/]*$/, '');
+  var UA = navigator.userAgent || '';
+  var IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var IS_MAC = /Macintosh/.test(UA) && !IS_IOS;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -13,6 +21,8 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+  /* Map labels can only use letters we carry a font for (Latin) or that the phone draws itself (Japanese). */
+  function clean(s) { return String(s || '').replace(/[^\u0020-\u007e\u00a0-\u00ff\u3041-\u3096\u30a1-\u30fa\u30fc\u4e00-\u9fff]/g, '').trim(); }
   var store = {
     get: function (k, def) {
       try { var v = localStorage.getItem('ski.' + k); return v === null ? def : JSON.parse(v); } catch (e) { return def; }
@@ -27,11 +37,12 @@
   }
 
   var S = {
-    data: null, net: null,
+    data: null, net: null, ready: false,
     level: store.get('level', 0), ride: store.get('ride', 'ski'),
     practice: store.get('practice', false), started: store.get('started', false),
     home: store.get('home', null), closed: loadClosed(),
-    pos: null, heading: null, follow: false, route: null, offCount: 0,
+    look: (function () { var l = store.get('look', 'trail'); return l === 'plain' ? 'trail' : l; })(), tilt: store.get('tilt', true),
+    pos: null, heading: null, follow: false, route: null, offCount: 0, gpsFail: null, watch: null,
     liftTrack: null, keepOn: false, wakeLock: null, view: 'idle', small: false, compassOn: false,
     live: { ok: false, at: 0, lifts: {}, runs: {} }, useLive: store.get('useLive', true), blockedLifts: null
   };
@@ -127,9 +138,8 @@
       var before = liveSignature();
       if (got) S.live = { ok: true, at: Date.now(), lifts: Object.assign({}, S.live.lifts, lifts), runs: Object.assign({}, S.live.runs, runs) };
       recheck();
-      restyle();
+      refresh();
       if (liveSignature() !== before) {
-        buildRunLabels();
         updateStatus();
         if (S.route && goTo(S.route.goal, true)) toast('Lift status changed: your way was worked out again.');
       }
@@ -147,203 +157,398 @@
   });
 
   /* ------------------------------------------------------------------ map */
-  var map = L.map('map', {
-    zoomControl: false, preferCanvas: true, minZoom: 12, maxZoom: 18, zoomSnap: 0.25,
-    attributionControl: false, bounceAtZoomLimits: false
+  var map;
+  try {
+    var probe = document.createElement('canvas');
+    if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) throw new Error('no WebGL');
+  } catch (e) { location.replace('classic/'); return; }
+  map = new maplibregl.Map({
+    container: 'map',
+    style: {
+      version: 8,
+      glyphs: BASE + 'fonts/{fontstack}/{range}.pbf',
+      sources: {
+        photo: { type: 'raster', tiles: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'], tileSize: 256, minzoom: 14, maxzoom: 18, attribution: 'Photo: GSI Japan' },
+        street: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '&copy; OpenStreetMap contributors' }
+      },
+      layers: [
+        { id: 'bg', type: 'background', paint: { 'background-color': '#f1efe8' } },
+        { id: 'photo', type: 'raster', source: 'photo', layout: { visibility: 'none' }, paint: { 'raster-saturation': -0.72, 'raster-contrast': 0.12, 'raster-brightness-min': 0.3, 'raster-brightness-max': 1, 'raster-fade-duration': 120 } },
+        { id: 'street', type: 'raster', source: 'street', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 120 } }
+      ]
+    },
+    center: [140.693, 42.862], zoom: 13.1, bearing: S.tilt ? 298 : 0, pitch: S.tilt ? 52 : 0,
+    minZoom: 10.5, maxZoom: 18.5, maxPitch: 68,
+    maxBounds: [[140.40, 42.70], [140.92, 43.02]],
+    attributionControl: false
   });
-  L.control.attribution({ position: 'bottomleft', prefix: false })
-    .addAttribution('&copy; OpenStreetMap contributors &middot; GSI Japan &middot; unofficial').addTo(map);
-  function pane(name, z) { var p = map.createPane(name); p.style.zIndex = z; p.style.pointerEvents = 'none'; return name; }
-  pane('hill', 150); pane('areas', 250); pane('roads', 260); pane('under', 350);
-  pane('runs', 400); pane('lifts', 420); pane('over', 440);
-  var rnd = {};
-  ['areas', 'roads', 'under', 'runs', 'lifts', 'over'].forEach(function (p) { rnd[p] = L.canvas({ pane: p, padding: 0.4 }); });
-  map.setView([42.862, 140.698], 14);
+  window.__map = map;
+  map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Runs: &copy; OpenStreetMap contributors &middot; heights: GSI Japan &middot; unofficial' }), 'bottom-left');
+  map.on('error', function (e) { if (window.console) console.warn('map', e && e.error && e.error.message); });
 
-  var runLayers = [], liftLayers = [], areaLayers = [];
-  var labelRuns = L.layerGroup(), labelLifts = L.layerGroup(), labelResorts = L.layerGroup(), poiLayer = L.layerGroup();
-  var roadLayer = L.layerGroup(), routeLayer = L.layerGroup().addTo(map), pinLayer = L.layerGroup().addTo(map);
+  var EMPTY = { type: 'FeatureCollection', features: [] };
+  function lonlat(pts) { return pts.map(function (p) { return [p[1], p[0]]; }); }
+  function zoomW(k, a, b, c, d) {
+    return ['interpolate', ['linear'], ['zoom'], 11, ['*', k, a], 13, ['*', k, b], 15, ['*', k, c], 17, ['*', k, d]];
+  }
+  var OK = ['==', ['get', 'ok'], 1];
 
-  function alongLine(pts, frac) {
-    var total = 0, i, seg = [];
-    for (i = 0; i + 1 < pts.length; i++) { seg.push(R.dist(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])); total += seg[i]; }
-    var want = total * frac, run = 0;
-    for (i = 0; i < seg.length; i++) {
-      if (run + seg[i] >= want || i === seg.length - 1) {
-        var t = seg[i] ? (want - run) / seg[i] : 0;
-        var a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 2)];
-        return {
-          lat: pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, lon: pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
-          bearing: R.bearing(a[0], a[1], b[0], b[1]), total: total
-        };
-      }
-      run += seg[i];
-    }
-    return { lat: pts[0][0], lon: pts[0][1], bearing: 0, total: total };
+  function addArrow() {
+    var c = document.createElement('canvas'), n = 40;
+    c.width = n; c.height = n;
+    var x = c.getContext('2d');
+    x.lineWidth = 7; x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = '#ffffff';
+    x.beginPath(); x.moveTo(13, 9); x.lineTo(27, 20); x.lineTo(13, 31); x.stroke();
+    map.addImage('arrow', x.getImageData(0, 0, n, n), { pixelRatio: 2 });
   }
 
-  function label(lat, lon, text, cls, bearing) {
-    var html;
-    if (bearing === null) {
-      html = '<span style="transform:translate(-50%,-50%)">' + esc(text) + '</span>';
-    } else {
-      var a = bearing - 90, flip = false;
-      if (a > 90) { a -= 180; flip = true; } else if (a < -90) { a += 180; flip = true; }
-      html = '<span style="transform:rotate(' + a.toFixed(0) + 'deg) translate(-50%,-50%)">' +
-        (flip ? '‹ ' + esc(text) : esc(text) + ' ›') + '</span>';
-    }
-    return L.marker([lat, lon], { icon: L.divIcon({ className: 'lbl ' + cls, html: html, iconSize: [0, 0] }), interactive: false, keyboard: false });
+  /* A small tile of snow-tipped trees, repeated to fill the forests in the Trail map look. */
+  function addTrees() {
+    var c = document.createElement('canvas'), n = 64;
+    c.width = n; c.height = n;
+    var x = c.getContext('2d');
+    [[8, 9, 5.5], [27, 6, 4.5], [47, 11, 5.5], [17, 25, 5], [37, 27, 6], [57, 29, 4.5], [7, 43, 5], [26, 46, 5.5], [46, 45, 5], [16, 60, 4.5], [38, 61, 5], [58, 58, 5.5]].forEach(function (t) {
+      var cx = t[0], cy = t[1], r = t[2];
+      x.fillStyle = '#28503f';
+      x.beginPath(); x.moveTo(cx, cy - r); x.lineTo(cx + r * 0.72, cy + r * 0.8); x.lineTo(cx - r * 0.72, cy + r * 0.8); x.closePath(); x.fill();
+      x.fillStyle = 'rgba(255,255,255,0.75)';
+      x.beginPath(); x.moveTo(cx, cy - r); x.lineTo(cx + r * 0.34, cy - r * 0.2); x.lineTo(cx - r * 0.34, cy - r * 0.2); x.closePath(); x.fill();
+    });
+    map.addImage('trees', x.getImageData(0, 0, n, n), { pixelRatio: 2 });
+    var p = document.createElement('canvas');
+    p.width = 28; p.height = 28;
+    var y = p.getContext('2d');
+    y.fillStyle = '#1c1b19'; y.strokeStyle = '#ffffff'; y.lineWidth = 3; y.lineJoin = 'round';
+    y.beginPath(); y.moveTo(14, 4); y.lineTo(25, 23); y.lineTo(3, 23); y.closePath(); y.stroke(); y.fill();
+    map.addImage('peak', y.getImageData(0, 0, 28, 28), { pixelRatio: 2 });
+  }
+  /* Scenery for the Trail map look: forests, water, buildings and named places, all from real map data. */
+  function loadScene() {
+    fetch('scene.json').then(function (r) { return r.json(); }).then(function (sc) {
+      function polys(list) {
+        return { type: 'FeatureCollection', features: list.map(function (rings) { return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: rings } }; }) };
+      }
+      map.getSource('forest').setData(polys(sc.forest));
+      map.getSource('water').setData(polys(sc.water));
+      map.getSource('streams').setData({ type: 'FeatureCollection', features: sc.streams.map(function (w) {
+        return { type: 'Feature', properties: { big: w.big ? 1 : 0 }, geometry: { type: 'LineString', coordinates: w.pts } };
+      }) });
+      map.getSource('buildings').setData({ type: 'FeatureCollection', features: sc.buildings.map(function (b) {
+        return { type: 'Feature', properties: { h: b.h }, geometry: { type: 'Polygon', coordinates: [b.ring] } };
+      }) });
+      var mine = {};
+      S.data.places.forEach(function (p) { mine[norm(p.name)] = 1; });
+      map.getSource('pois').setData({ type: 'FeatureCollection', features: sc.pois.filter(function (p) { return !(p.k === 'food' && mine[norm(p.n)]); }).map(function (p) {
+        return { type: 'Feature', properties: { kind: p.k, name: clean(p.n) }, geometry: { type: 'Point', coordinates: p.p } };
+      }) });
+      map.getSource('towns').setData({ type: 'FeatureCollection', features: sc.towns.map(function (t) {
+        return { type: 'Feature', properties: { name: clean(t.n), big: t.big ? 1 : 0 }, geometry: { type: 'Point', coordinates: t.p } };
+      }) });
+      map.getSource('peaks').setData({ type: 'FeatureCollection', features: sc.peaks.map(function (t) {
+        return { type: 'Feature', properties: { name: clean(t.n) + (t.e ? '\n' + t.e + ' m' : '') }, geometry: { type: 'Point', coordinates: t.p } };
+      }) });
+    }).catch(function () { /* the map still works without scenery */ });
   }
 
-  function drawBase(hill) {
-    var d = S.data;
-    if (hill) {
-      L.imageOverlay('hillshade.png', [[hill.south, hill.west], [hill.north, hill.east]],
-        { pane: 'hill', className: 'hill', opacity: 0.9, interactive: false }).addTo(map);
-    }
-    d.roads.forEach(function (r) {
-      L.polyline(r.pts, { renderer: rnd.roads, color: '#b3ab9a', weight: r.major ? 2.4 : 1.2, opacity: 0.9, interactive: false }).addTo(roadLayer);
+  function addLayers() {
+    var d = S.data, font = ['Noto Sans Medium'];
+    addArrow();
+    addTrees();
+    var dem = { type: 'raster-dem', tiles: [BASE + 'terrain/{z}/{x}/{y}.png'], tileSize: 256, minzoom: 11, maxzoom: 13, encoding: 'terrarium', bounds: [140.50, 42.76, 140.82, 42.96] };
+    map.addSource('dem', dem);
+    map.addSource('dem-shade', dem);
+    map.addLayer({ id: 'shade', type: 'hillshade', source: 'dem-shade',
+      paint: { 'hillshade-exaggeration': 0.42, 'hillshade-shadow-color': '#4d483c', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#7d786a' } }, 'photo');
+    map.addLayer({ id: 'shade-top', type: 'hillshade', source: 'dem-shade', layout: { visibility: 'none' },
+      paint: { 'hillshade-exaggeration': 0.3, 'hillshade-shadow-color': '#4d483c', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#7d786a' } });
+
+    ['roads', 'areas', 'acc', 'route', 'runs', 'lifts', 'liftpts', 'places', 'resorts', 'forest', 'water', 'streams', 'buildings', 'pois', 'towns', 'peaks'].forEach(function (id) {
+      map.addSource(id, { type: 'geojson', data: EMPTY });
     });
-    d.areas.forEach(function (a) {
-      areaLayers.push(L.polygon(a.ring, { renderer: rnd.areas, stroke: false, fillColor: COLOR[a.diff], fillOpacity: a.diff === 0 ? 0.16 : 0.1, interactive: false }).addTo(map));
-    });
-    d.runs.forEach(function (r) {
-      var casing = L.polyline(r.pts, { renderer: rnd.runs, color: '#fffdf8', weight: 6, opacity: 0.95, interactive: false, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-      runLayers.push({ casing: casing, line: null });
-    });
-    d.runs.forEach(function (r, i) {
-      runLayers[i].line = L.polyline(r.pts, { renderer: rnd.runs, color: COLOR[r.diff], weight: 4, interactive: false, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-    });
-    d.lifts.forEach(function (l) {
-      var big = l.type === 'gondola' || l.type === 'mixed_lift';
-      var line = L.polyline(l.pts, { renderer: rnd.lifts, color: LIFT_COLOR, weight: big ? 3.5 : 2.4, interactive: false }).addTo(map);
-      var b = l.pts[0], t = l.pts[l.pts.length - 1];
-      var mb = L.circleMarker(b, { renderer: rnd.lifts, radius: 5, color: LIFT_COLOR, weight: 2, fillColor: LIFT_COLOR, fillOpacity: 1, interactive: false }).addTo(map);
-      var mt = L.circleMarker(t, { renderer: rnd.lifts, radius: 4, color: LIFT_COLOR, weight: 2, fillColor: '#fffdf8', fillOpacity: 1, interactive: false }).addTo(map);
-      liftLayers.push({ line: line, b: mb, t: mt });
-      if (l.len > 120) {
-        var m = alongLine(l.pts, 0.5);
-        label(m.lat, m.lon, l.name, 'lift', m.bearing).addTo(labelLifts);
-      }
-    });
+
+    var SCENE_OFF = { visibility: 'none' };
+    map.addLayer({ id: 'water', type: 'fill', source: 'water', layout: SCENE_OFF, paint: { 'fill-color': '#9fc3e6' } });
+    map.addLayer({ id: 'streams', type: 'line', source: 'streams', layout: { visibility: 'none', 'line-cap': 'round' },
+      paint: { 'line-color': '#9fc3e6', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['==', ['get', 'big'], 1], 2, 0.6], 16, ['case', ['==', ['get', 'big'], 1], 7, 2.2]] } });
+    map.addLayer({ id: 'forest', type: 'fill', source: 'forest', layout: SCENE_OFF, paint: { 'fill-color': '#4c7f6c', 'fill-opacity': 0.86 } });
+    map.addLayer({ id: 'forest-trees', type: 'fill', source: 'forest', minzoom: 11.5, layout: SCENE_OFF, paint: { 'fill-pattern': 'trees', 'fill-opacity': 0.9 } });
+    map.addLayer({ id: 'roads-case', type: 'line', source: 'roads', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#a39c8e', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['==', ['get', 'major'], 1], 2, 1], 17, ['case', ['==', ['get', 'major'], 1], 13, 8]] } });
+    map.addLayer({ id: 'roads', type: 'line', source: 'roads', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#fbfaf7', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['==', ['get', 'major'], 1], 1.2, 0.5], 17, ['case', ['==', ['get', 'major'], 1], 10.5, 6]] } });
+    // pistes read as white swaths cut through the trees, about 46 m wide on the ground
+    map.addLayer({ id: 'areas-snow', type: 'fill', source: 'areas', layout: SCENE_OFF, paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.96 } });
+    map.addLayer({ id: 'runs-snow', type: 'line', source: 'runs', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-opacity': 0.96, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 10, 0.82, 20, 840] } });
+    map.addLayer({ id: 'areas', type: 'fill', source: 'areas', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.2 } });
+    map.addLayer({ id: 'acc-fill', type: 'fill', source: 'acc', paint: { 'fill-color': '#1f6fe0', 'fill-opacity': 0.12 } });
+    map.addLayer({ id: 'acc-line', type: 'line', source: 'acc', paint: { 'line-color': '#1f6fe0', 'line-width': 1, 'line-opacity': 0.6 } });
+
+    map.addLayer({ id: 'route-halo', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': ['case', ['==', ['get', 'above'], 1], '#ff3b30', '#2f86ff'], 'line-opacity': 0.6,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 9, 14, 17, 17, 28] } });
+
+    var kOk = ['case', OK, 1, 0.55];
+    var kCase = ['case', ['all', OK, ['==', ['get', 'closed'], 0]], 1, 0];
+    map.addLayer({ id: 'runs-casing', type: 'line', source: 'runs', layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-opacity': 0.95, 'line-width': zoomW(kCase, 3.2, 5.6, 9, 14) } });
+    map.addLayer({ id: 'runs-line', type: 'line', source: 'runs', filter: ['==', ['get', 'dash'], 0], layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': ['get', 'color'], 'line-opacity': ['case', OK, 1, 0.8], 'line-width': zoomW(kOk, 1.6, 3.2, 5.6, 9.5) } });
+    map.addLayer({ id: 'runs-dash', type: 'line', source: 'runs', filter: ['==', ['get', 'dash'], 1],
+      paint: { 'line-color': ['get', 'color'], 'line-opacity': ['case', ['==', ['get', 'closed'], 1], 0.5, ['case', OK, 1, 0.8]],
+        'line-width': zoomW(kOk, 1.6, 3.2, 5.6, 9.5), 'line-dasharray': [1.6, 1.3] } });
+    map.addLayer({ id: 'runs-arrows', type: 'symbol', source: 'runs', minzoom: 12.2, filter: ['all', OK, ['==', ['get', 'closed'], 0]],
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': 95, 'icon-image': 'arrow',
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 13.2, 0.42, 16, 0.8],
+        'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map' } });
+
+    map.addLayer({ id: 'lifts-casing', type: 'line', source: 'lifts', filter: ['==', ['get', 'closed'], 0],
+      paint: { 'line-color': '#ffffff', 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.4, 14, 5, 17, 8] } });
+    map.addLayer({ id: 'lifts-line', type: 'line', source: 'lifts', filter: ['==', ['get', 'closed'], 0],
+      paint: { 'line-color': LIFT_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['*', ['get', 'w'], 1], 14, ['*', ['get', 'w'], 2.2], 17, ['*', ['get', 'w'], 3.6]] } });
+    map.addLayer({ id: 'lifts-off', type: 'line', source: 'lifts', filter: ['==', ['get', 'closed'], 1],
+      paint: { 'line-color': LIFT_COLOR, 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1, 14, 2, 17, 3.2], 'line-dasharray': [1.2, 2.2] } });
+    map.addLayer({ id: 'lift-ends', type: 'circle', source: 'liftpts',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['==', ['get', 'trap'], 1], 3.2, 2.2], 14, ['case', ['==', ['get', 'trap'], 1], 6.5, 4.6], 17, 8],
+        'circle-color': ['case', ['==', ['get', 'trap'], 1], '#e02b30', ['==', ['get', 'end'], 'b'], LIFT_COLOR, '#ffffff'],
+        'circle-stroke-color': ['case', ['==', ['get', 'trap'], 1], '#ffffff', ['==', ['get', 'end'], 'b'], '#ffffff', LIFT_COLOR],
+        'circle-stroke-width': 2, 'circle-pitch-alignment': 'map'
+      } });
+
+    map.addLayer({ id: 'route-dots', type: 'line', source: 'route', layout: { 'line-cap': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2, 16, 3.4], 'line-dasharray': [0.1, 2.6] } });
+
+    map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12, layout: SCENE_OFF,
+      paint: { 'fill-extrusion-color': '#e7dfd0', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.96 } });
+    var kindColor = ['match', ['get', 'kind'], 'stay', '#6b4fa3', 'food', '#b45309', '#0f766e'];
+    var from15 = ['step', ['zoom'], 0, 14.9, 1];
+    map.addLayer({ id: 'pois-dot', type: 'circle', source: 'pois', minzoom: 13.5,
+      paint: { 'circle-radius': 3.6, 'circle-color': kindColor, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5, 'circle-opacity': from15, 'circle-stroke-opacity': from15 } });
+    map.addLayer({ id: 'towns-small', type: 'symbol', source: 'towns', minzoom: 13.5, filter: ['==', ['get', 'big'], 0],
+      layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 10.5, 'text-letter-spacing': 0.05, 'text-max-width': 9 },
+      paint: { 'text-color': '#7a756a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6, 'text-opacity': ['step', ['zoom'], 0, 15.6, 0.9] } });
+    map.addLayer({ id: 'pois-label', type: 'symbol', source: 'pois', minzoom: 13.5,
+      layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11.5, 'text-anchor': 'top', 'text-offset': [0, 0.5], 'text-max-width': 8, 'text-optional': true, 'text-padding': 4 },
+      paint: { 'text-color': kindColor, 'text-halo-color': '#ffffff', 'text-halo-width': 2, 'text-opacity': ['step', ['zoom'], 0, 15.2, 1] } });
+    map.addLayer({ id: 'runs-label', type: 'symbol', source: 'runs', minzoom: 12, filter: ['!=', ['get', 'name'], ''],
+      layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': font, 'symbol-spacing': 240, 'text-max-angle': 45,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 12.8, 11.5, 16, 16], 'text-offset': [0, -1.05], 'text-letter-spacing': 0.02, 'text-padding': 3 },
+      paint: { 'text-color': ['get', 'tcolor'], 'text-halo-color': '#ffffff', 'text-halo-width': 2.2, 'text-opacity': ['case', OK, 1, 0.78] } });
+    map.addLayer({ id: 'lifts-label', type: 'symbol', source: 'lifts', minzoom: 12,
+      layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Italic'], 'symbol-spacing': 320, 'text-max-angle': 45,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 12.4, 11, 16, 15], 'text-offset': [0, 1.05], 'text-padding': 3 },
+      paint: { 'text-color': '#1b2750', 'text-halo-color': '#ffffff', 'text-halo-width': 2.2, 'text-opacity': ['case', ['==', ['get', 'closed'], 1], 0.6, 1] } });
+    map.addLayer({ id: 'towns-big', type: 'symbol', source: 'towns', minzoom: 11, maxzoom: 15.5, filter: ['==', ['get', 'big'], 1],
+      layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 13, 'text-transform': 'uppercase', 'text-letter-spacing': 0.1 },
+      paint: { 'text-color': '#3a362f', 'text-halo-color': '#ffffff', 'text-halo-width': 2.2 } });
+    map.addLayer({ id: 'peaks', type: 'symbol', source: 'peaks', minzoom: 11,
+      layout: { 'icon-image': 'peak', 'icon-size': 0.9, 'icon-allow-overlap': true, 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 12.5, 'text-anchor': 'top', 'text-offset': [0, 0.7], 'text-optional': true },
+      paint: { 'text-color': '#1c1b19', 'text-halo-color': '#ffffff', 'text-halo-width': 2.2 } });
+    map.addLayer({ id: 'places-dot', type: 'circle', source: 'places', minzoom: 13.2,
+      paint: { 'circle-radius': 4.2, 'circle-color': ['case', ['==', ['get', 'kind'], 'toilets'], '#1f6fe0', '#b45309'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.8,
+        'circle-opacity': ['step', ['zoom'], 0, 14.2, 1], 'circle-stroke-opacity': ['step', ['zoom'], 0, 14.2, 1] } });
+    map.addLayer({ id: 'places-label', type: 'symbol', source: 'places', minzoom: 13.6,
+      layout: { 'text-field': ['get', 'label'], 'text-font': font, 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.55], 'text-max-width': 8, 'text-optional': true },
+      paint: { 'text-color': '#1c1b19', 'text-halo-color': '#fffdf8', 'text-halo-width': 2, 'text-opacity': ['step', ['zoom'], 0, 14.6, 1] } });
+    map.addLayer({ id: 'resorts-label', type: 'symbol', source: 'resorts', maxzoom: 13.2,
+      layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 15, 'text-transform': 'uppercase', 'text-letter-spacing': 0.14, 'text-allow-overlap': true },
+      paint: { 'text-color': '#1c1b19', 'text-halo-color': '#ffffff', 'text-halo-width': 2.4 } });
+
+    // things that never change
+    d.runs.forEach(function (r) { r.coords = lonlat(r.pts); });
+    d.areas.forEach(function (a) { a.coords = lonlat(a.ring); });
+    d.lifts.forEach(function (l) { l.coords = lonlat(l.pts); });
+    map.getSource('roads').setData({ type: 'FeatureCollection', features: d.roads.map(function (r) {
+      return { type: 'Feature', properties: { major: r.major ? 1 : 0 }, geometry: { type: 'LineString', coordinates: lonlat(r.pts) } };
+    }) });
+    map.getSource('places').setData({ type: 'FeatureCollection', features: d.places.filter(function (p) { return p.kind === 'food' || p.kind === 'toilets'; }).map(function (p) {
+      return { type: 'Feature', properties: { kind: p.kind, label: p.kind === 'toilets' ? 'WC' : clean(p.name) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
+    }) });
     var resorts = {};
     d.lifts.forEach(function (l) {
       var r = resorts[l.resort] = resorts[l.resort] || { lat: 0, lon: 0, n: 0 };
       l.pts.forEach(function (p) { r.lat += p[0]; r.lon += p[1]; r.n++; });
     });
-    Object.keys(resorts).forEach(function (name) {
+    map.getSource('resorts').setData({ type: 'FeatureCollection', features: Object.keys(resorts).map(function (name) {
       var r = resorts[name];
-      label(r.lat / r.n, r.lon / r.n, name === 'Moiwa' ? 'Moiwa (other ticket)' : name, 'resort', null).addTo(labelResorts);
-    });
-    d.places.forEach(function (p) {
-      var text = p.kind === 'toilets' ? 'WC' : p.kind === 'food' ? p.name : p.name;
-      if (p.kind !== 'toilets' && p.kind !== 'food') return;
-      L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'poi', html: '<span>' + esc(text) + '</span>', iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(poiLayer);
-    });
-    buildRunLabels();
-    restyle();
-    var hb = [];
-    d.lifts.forEach(function (l) { if (l.resort === 'Grand Hirafu') hb = hb.concat(l.pts); });
-    map.fitBounds(L.latLngBounds(hb), { paddingTopLeft: [20, 90], paddingBottomRight: [20, 110] });
-    var box = d.meta.box;
-    map.setMaxBounds([[box[0] - 0.03, box[1] - 0.05], [box[2] + 0.03, box[3] + 0.05]]);
+      return { type: 'Feature', properties: { name: name === 'Moiwa' ? 'Moiwa (other ticket)' : name }, geometry: { type: 'Point', coordinates: [r.lon / r.n, r.lat / r.n] } };
+    }) });
+    S.ready = true;
+    loadScene();
+    applyLook();
+    applyTilt(true);
+    refresh();
+    drawHome();
+    if (S.pos) setPos(S.pos);
+    if (S.route) drawRoute();
   }
 
-  function buildRunLabels() {
-    labelRuns.clearLayers();
-    var d = S.data, placed = [];
-    var order = d.runs.map(function (r, i) { return i; }).sort(function (a, b) { return d.runs[b].len - d.runs[a].len; });
-    order.forEach(function (i) {
-      var r = d.runs[i];
-      if (!r.name || r.len < 170) return;
-      var m = alongLine(r.pts, 0.5);
-      for (var k = 0; k < placed.length; k++) {
-        if (placed[k].name === r.name && R.dist(placed[k].lat, placed[k].lon, m.lat, m.lon) < 380) return;
-      }
-      placed.push({ name: r.name, lat: m.lat, lon: m.lon });
-      label(m.lat, m.lon, r.name, 'd' + r.diff + (r.diff > S.level ? ' dim' : ''), m.bearing).addTo(labelRuns);
-    });
+  /* Redraw everything whose look depends on your level, closures or today's notes. */
+  function refresh() {
+    if (!S.ready) return;
+    var d = S.data;
+    map.getSource('runs').setData({ type: 'FeatureCollection', features: d.runs.map(function (r, i) {
+      var closed = S.closed.runs[r.id] ? 1 : 0;
+      return { type: 'Feature', properties: { i: i, name: clean(r.name), color: COLOR[r.diff], tcolor: TEXT[r.diff], ok: r.diff <= S.level ? 1 : 0, closed: closed, dash: closed || r.diff === 3 ? 1 : 0 },
+        geometry: { type: 'LineString', coordinates: r.coords } };
+    }) });
+    map.getSource('areas').setData({ type: 'FeatureCollection', features: d.areas.map(function (a) {
+      return { type: 'Feature', properties: { color: COLOR[a.diff] }, geometry: { type: 'Polygon', coordinates: [a.coords] } };
+    }) });
+    var ends = [];
+    map.getSource('lifts').setData({ type: 'FeatureCollection', features: d.lifts.map(function (l, i) {
+      var closed = S.blockedLifts && S.blockedLifts[l.id] ? 1 : 0, trap = S.liftSafe && S.liftSafe[i] && !S.liftSafe[i].ok ? 1 : 0;
+      ends.push({ type: 'Feature', properties: { end: 'b', trap: 0 }, geometry: { type: 'Point', coordinates: l.coords[0] } });
+      ends.push({ type: 'Feature', properties: { end: 't', trap: trap }, geometry: { type: 'Point', coordinates: l.coords[l.coords.length - 1] } });
+      return { type: 'Feature', properties: { name: clean(l.name), closed: closed, w: l.type === 'gondola' || l.type === 'mixed_lift' ? 1.5 : 1 },
+        geometry: { type: 'LineString', coordinates: l.coords } };
+    }) });
+    map.getSource('liftpts').setData({ type: 'FeatureCollection', features: ends });
   }
 
-  function restyle() {
-    var z = map.getZoom();
-    var w = z >= 17 ? 7.5 : z >= 16 ? 6 : z >= 15 ? 4.6 : z >= 14 ? 3.4 : z >= 13 ? 2.4 : 1.8;
-    S.data.runs.forEach(function (r, i) {
-      var ok = r.diff <= S.level, closed = !!S.closed.runs[r.id];
-      runLayers[i].line.setStyle({
-        color: COLOR[r.diff], weight: ok ? w : Math.max(1.4, w * 0.6), opacity: closed ? 0.35 : ok ? 1 : 0.72,
-        dashArray: closed ? '2 9' : r.diff === 3 ? '9 7' : null
-      });
-      runLayers[i].casing.setStyle({ weight: ok && !closed ? w + 3 : 0, opacity: ok && !closed ? 0.95 : 0 });
-    });
-    S.data.lifts.forEach(function (l, i) {
-      var closed = !!(S.blockedLifts && S.blockedLifts[l.id]), trap = S.liftSafe && S.liftSafe[i] && !S.liftSafe[i].ok;
-      liftLayers[i].line.setStyle({ opacity: closed ? 0.35 : 1, dashArray: closed ? '3 8' : null });
-      liftLayers[i].t.setStyle({ color: trap ? '#d1272c' : LIFT_COLOR, fillColor: trap ? '#d1272c' : '#fffdf8', radius: trap ? 5.5 : 4 });
-    });
-    S.data.areas.forEach(function (a, i) { areaLayers[i].setStyle({ fillColor: COLOR[a.diff], fillOpacity: a.diff === 0 ? 0.16 : 0.1 }); });
-    function show(layer, on) { if (on && !map.hasLayer(layer)) map.addLayer(layer); if (!on && map.hasLayer(layer)) map.removeLayer(layer); }
-    show(labelRuns, z >= 14.75);
-    show(labelLifts, z >= 14);
-    show(labelResorts, z < 14);
-    show(poiLayer, z >= 15.5);
-    show(roadLayer, z >= 13.5);
+  function show(id, on) { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); }
+  function applyLook() {
+    if (!S.ready) return;
+    var trail = S.look !== 'photo' && S.look !== 'street';
+    show('photo', S.look === 'photo');
+    show('street', S.look === 'street');
+    show('shade-top', S.look === 'street');
+    ['water', 'streams', 'forest', 'forest-trees', 'roads-case', 'roads', 'areas-snow', 'runs-snow', 'buildings'].forEach(function (id) { show(id, trail); });
+    // Trail map: blue-white snow like the resort's painting. Other looks: neutral shading.
+    map.setPaintProperty('bg', 'background-color', trail ? '#f3f7fb' : '#f1efe8');
+    map.setPaintProperty('shade', 'hillshade-shadow-color', trail ? '#4f76a8' : '#4d483c');
+    map.setPaintProperty('shade', 'hillshade-accent-color', trail ? '#8fb0d6' : '#7d786a');
+    map.setPaintProperty('shade', 'hillshade-exaggeration', trail ? 0.55 : 0.42);
+    map.setPaintProperty('areas', 'fill-opacity', S.look === 'photo' ? 0.26 : 0.14);
   }
-  map.on('zoomend', function () { if (S.data) restyle(); });
-  map.on('dragstart', function () { setFollow(false); });
+  function summitBearing(lat, lon) {
+    if (R.dist(lat, lon, SUMMIT.lat, SUMMIT.lon) < 500) return map.getBearing();
+    return R.bearing(lat, lon, SUMMIT.lat, SUMMIT.lon);
+  }
+  /* Mountain view: tilted over 3D ground with uphill at the top, like the trail map. Flat: north up. */
+  function applyTilt(instant) {
+    if (!S.ready) return;
+    $('btn-view').textContent = S.tilt ? '3D' : '2D';
+    try { map.setTerrain(S.tilt ? { source: 'dem', exaggeration: 1.25 } : null); } catch (e) { /* older phones: stay flat */ }
+    var c = map.getCenter();
+    var cam = S.tilt ? { pitch: 52, bearing: summitBearing(c.lat, c.lng) } : { pitch: 0, bearing: 0 };
+    cam.duration = instant ? 0 : 700;
+    map.easeTo(cam);
+  }
 
   /* ------------------------------------------------------------------ you */
-  var me = L.marker([0, 0], { icon: L.divIcon({ className: 'me', html: '<div class="cone"></div><div class="dot"></div>', iconSize: [0, 0] }), interactive: false, keyboard: false, zIndexOffset: 2000 });
-  var accRing = L.circle([0, 0], { renderer: rnd.over, radius: 10, color: '#1f6fe0', weight: 1, opacity: 0.5, fillColor: '#1f6fe0', fillOpacity: 0.08, interactive: false });
+  function el(cls, html) { var e = document.createElement('div'); e.className = cls; e.innerHTML = html || ''; return e; }
+  var meEl = el('me', '<div class="cone"></div><div class="dot"></div>');
+  var me = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map' });
+  var meOn = false;
+  var pins = {};
+  function pin(kind, lat, lon) {
+    if (pins[kind]) { pins[kind].remove(); pins[kind] = null; }
+    if (lat == null) return;
+    pins[kind] = new maplibregl.Marker({ element: el('pin ' + kind, '<span></span>') }).setLngLat([lon, lat]).addTo(map);
+  }
+  function drawHome() { if (S.home) pin('home', S.home.lat, S.home.lon); else pin('home', null); }
 
-  function setFollow(on) {
-    S.follow = on;
-    $('btn-locate').classList.toggle('on', on);
+  function ring(lat, lon, radius) {
+    var pts = [], kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540;
+    for (var i = 0; i <= 48; i++) {
+      var a = i / 48 * 2 * Math.PI;
+      pts.push([lon + Math.cos(a) * radius / kx, lat + Math.sin(a) * radius / ky]);
+    }
+    return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [pts] } };
+  }
+
+  function setFollow(mode) {
+    S.follow = mode;
+    var b = $('btn-locate');
+    b.classList.toggle('on', !!mode);
+    b.classList.toggle('compass', mode === 'compass');
+  }
+  function centerOnMe(zoomIn) {
+    if (!S.pos) return;
+    var cam = { center: [S.pos.lon, S.pos.lat], duration: 600 };
+    if (zoomIn && map.getZoom() < 14.8) cam.zoom = 15.3;
+    if (S.follow === 'compass' && S.heading !== null) cam.bearing = S.heading;
+    else if (S.tilt) cam.bearing = summitBearing(S.pos.lat, S.pos.lon);
+    map.easeTo(cam);
   }
 
   function setPos(p) {
+    var first = !S.pos;
     S.pos = p;
-    me.setLatLng([p.lat, p.lon]);
-    accRing.setLatLng([p.lat, p.lon]).setRadius(Math.max(5, Math.min(p.acc || 10, 300)));
-    if (!map.hasLayer(me)) { me.addTo(map); accRing.addTo(map); }
-    var el = me.getElement();
-    if (el) { el.classList.toggle('pretend', p.source === 'pretend'); el.classList.remove('stale'); }
-    if (S.follow) map.panTo([p.lat, p.lon], { animate: true, duration: 0.4 });
-    drawHeading();
+    if (S.ready) {
+      me.setLngLat([p.lon, p.lat]);
+      if (!meOn) { me.addTo(map); meOn = true; }
+      map.getSource('acc').setData({ type: 'FeatureCollection', features: [ring(p.lat, p.lon, Math.max(6, Math.min(p.acc || 10, 400)))] });
+      meEl.classList.toggle('pretend', p.source === 'pretend');
+      if (S.follow) { if (first) centerOnMe(true); else map.easeTo({ center: [p.lon, p.lat], duration: 450 }); }
+      drawHeading();
+    }
     updateStatus();
     updateRouteProgress();
   }
 
+  var lastTurn = 0;
   function drawHeading() {
-    var el = me.getElement();
-    if (!el) return;
     var h = S.heading;
     if (h === null && S.pos && S.pos.moveHeading != null) h = S.pos.moveHeading;
-    el.classList.toggle('has-heading', h !== null && h !== undefined);
-    if (h !== null && h !== undefined) el.querySelector('.cone').style.transform = 'rotate(' + h.toFixed(0) + 'deg)';
+    var has = h !== null && h !== undefined;
+    meEl.classList.toggle('has-heading', has);
+    if (!has || !meOn) return;
+    me.setRotation(h);
+    if (S.follow === 'compass') {
+      var now = Date.now(), off = Math.abs(((h - map.getBearing() + 540) % 360) - 180);
+      if (now - lastTurn > 220 && off > 3) { lastTurn = now; map.easeTo({ bearing: h, duration: 220, easing: function (t) { return t; } }); }
+    }
   }
 
   function onFix(g) {
     if (S.practice && S.pos && S.pos.source === 'pretend') return;
     var c = g.coords;
+    S.gpsFail = null;
     setPos({
       lat: c.latitude, lon: c.longitude, acc: c.accuracy, source: 'gps', t: Date.now(),
       speed: c.speed, moveHeading: (c.speed > 1.5 && c.heading != null && !isNaN(c.heading)) ? c.heading : null
     });
   }
   function onFixError(e) {
-    if (e.code === 1) {
-      toast('Location is switched off for this page. On iPhone: Settings, Privacy, Location Services, Safari Websites, "While Using". Then reload.', 9000);
-      $('status').innerHTML = 'Location is off<small>Tap for how to turn it on</small>';
-    } else if (!S.pos) {
-      $('status').innerHTML = 'Still looking for you…<small>Works best outside, away from buildings</small>';
-    }
+    S.gpsFail = e.code;
+    if (e.code === 1) { updateStatus(); locationHelp(); }
+    else if (!S.pos) updateStatus();
   }
-  function startGPS() {
-    if (!('geolocation' in navigator)) { toast('This browser cannot read your location.'); return; }
-    if (S.watch != null) return;
-    S.watch = navigator.geolocation.watchPosition(onFix, onFixError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  /* force = true starts over, so a second press asks the phone again instead of doing nothing. */
+  function startGPS(force) {
+    if (!('geolocation' in navigator)) { S.gpsFail = 9; locationHelp(); return; }
+    if (S.watch != null) {
+      if (!force && !S.gpsFail) return;
+      navigator.geolocation.clearWatch(S.watch);
+      S.watch = null;
+    }
+    S.gpsFail = null;
+    S.watch = navigator.geolocation.watchPosition(onFix, onFixError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 25000 });
+    // a rough first fix arrives sooner than a GPS one, so the dot shows up quickly
+    navigator.geolocation.getCurrentPosition(function (g) { if (!S.pos) onFix(g); }, function () { /* the watch reports problems */ },
+      { enableHighAccuracy: false, maximumAge: 60000, timeout: 9000 });
     updateStatus();
+  }
+  function locationHelp() {
+    var steps;
+    if (S.gpsFail === 9) steps = '<p class="sub">This browser cannot read a location at all. Open the page in Safari.</p>';
+    else if (IS_IOS) steps =
+      '<ol class="how"><li>Use <b>Safari</b>. Other iPhone browsers (Arc, Chrome and so on) often do not pass your location to a web page.</li>' +
+      '<li>iPhone <b>Settings</b>, Privacy &amp; Security, <b>Location Services</b>: on. In that list tap <b>Safari Websites</b> and choose <b>While Using the App</b>, with Precise Location on.</li>' +
+      '<li>Back in Safari: tap the button at the left of the address bar, <b>Website Settings</b>, Location, <b>Allow</b>.</li>' +
+      '<li>Tap <b>Try again</b> below and choose Allow when the iPhone asks.</li></ol>';
+    else if (IS_MAC) steps =
+      '<ol class="how"><li>Mac <b>System Settings</b>, Privacy &amp; Security, <b>Location Services</b>: switch it on for this browser.</li>' +
+      '<li>Click the icon at the left of the address bar, set <b>Location</b> to Allow, then reload the page.</li>' +
+      '<li>A Mac only knows roughly where it is. The real test is on the phone.</li></ol>';
+    else steps = '<ol class="how"><li>Turn on Location on the device.</li><li>Allow location for this browser and this page, then tap Try again.</li></ol>';
+    sheet(head('Location is not coming through') +
+      '<p class="sub">The ' + (IS_MAC ? 'Mac' : 'phone') + ' refused to give this page your location' + (S.gpsFail === 1 ? '' : ', or has not found you yet') + '.</p>' + steps +
+      '<div class="btns"><button class="big" data-act="locate-retry" type="button">Try again</button>' +
+      '<button class="big ghost" data-act="practice-on" type="button">Practice: I’ll tap the map</button></div>', 'lochelp');
   }
 
   var lastOri = 0;
@@ -399,12 +604,13 @@
   }
 
   function updateStatus() {
-    var el = $('status'), p = S.pos;
+    var bar = $('status'), p = S.pos;
     if (!S.net) return;
     if (!p) {
-      el.className = 'pill';
-      el.innerHTML = S.watch != null ? 'Finding you…<small>Works best outside, away from buildings</small>'
-        : (S.practice ? 'Practice mode<small>Tap the map to stand there</small>' : 'Map only<small>Tap the round target button to show where you are</small>');
+      bar.className = 'pill';
+      if (S.gpsFail === 1 || S.gpsFail === 9) bar.innerHTML = 'Location is off<small>Tap here for how to turn it on</small>';
+      else if (S.watch != null) bar.innerHTML = 'Finding you…<small>Works best outside, away from buildings</small>';
+      else bar.innerHTML = S.practice ? 'Practice mode<small>Tap the map to stand there</small>' : 'Map only<small>Tap the round target button to show where you are</small>';
       return;
     }
     var loc = R.locate(S.net, p.lat, p.lon), lift = detectLift(loc), cls = 'pill', main, sub = '';
@@ -427,8 +633,8 @@
       main = 'Away from the runs';
       sub = tag + (loc.nearRun && loc.runDist < 20000 ? 'Nearest run is ' + metres(loc.runDist) + ' away' : 'Outside the Niseko map') + weak;
     }
-    el.className = cls;
-    el.innerHTML = main + '<small>' + sub + '</small>';
+    bar.className = cls;
+    bar.innerHTML = main + '<small>' + sub + '</small>';
   }
 
   /* ------------------------------------------------------------------ way-finding */
@@ -483,24 +689,30 @@
   }
 
   function drawRoute() {
-    routeLayer.clearLayers();
-    if (!S.route) return;
+    if (!S.ready) return;
+    if (!S.route) { map.getSource('route').setData(EMPTY); pin('dest', null); return; }
     var N = S.data.graph.nodes, all = [];
-    S.route.plan.steps.forEach(function (s) {
-      var pts = s.nodes.map(function (n) { return [N[n][0], N[n][1]]; });
+    var feats = S.route.plan.steps.map(function (s) {
+      var pts = s.nodes.map(function (n) { return [N[n][1], N[n][0]]; });
       all = all.concat(pts);
-      L.polyline(pts, { renderer: rnd.under, color: s.above ? '#d1272c' : '#1f6fe0', weight: 17, opacity: s.above ? 0.5 : 0.42, interactive: false, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
-      L.polyline(pts, { renderer: rnd.over, color: '#ffffff', weight: 2.2, opacity: 0.95, dashArray: '1 9', interactive: false, lineCap: 'round' }).addTo(routeLayer);
+      return { type: 'Feature', properties: { above: s.above ? 1 : 0 }, geometry: { type: 'LineString', coordinates: pts } };
     });
+    map.getSource('route').setData({ type: 'FeatureCollection', features: feats });
     var end = N[S.route.plan.path.end];
-    L.marker([end[0], end[1]], { icon: L.divIcon({ className: 'pin', html: '<span></span>', iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(routeLayer);
-    S.route.bounds = L.latLngBounds(all.concat([[end[0], end[1]]]));
+    pin('dest', end[0], end[1]);
+    all.push([end[1], end[0]]);
+    S.route.coords = all;
   }
   function fitRoute() {
-    if (!S.route || !S.route.bounds) return;
+    if (!S.route || !S.route.coords || !S.ready) return;
     setFollow(false);
-    var h = $('sheet').offsetHeight || 200;
-    map.fitBounds(S.route.bounds, { paddingTopLeft: [36, 96], paddingBottomRight: [36, window.innerWidth >= 760 ? 36 : h + 24], maxZoom: 16.5 });
+    var b = new maplibregl.LngLatBounds(S.route.coords[0], S.route.coords[0]);
+    S.route.coords.forEach(function (c) { b.extend(c); });
+    var c = b.getCenter(), h = $('sheet').offsetHeight || 200, wide = window.innerWidth >= 760;
+    map.fitBounds(b, {
+      padding: { top: 110, left: wide ? 460 : 44, right: 44, bottom: wide ? 44 : h + 30 }, maxZoom: 16, duration: 700,
+      bearing: S.tilt ? summitBearing(c.lat, c.lng) : 0, pitch: S.tilt ? 45 : 0
+    });
   }
 
   function goTo(goal, quiet) {
@@ -514,7 +726,7 @@
     }
     S.route = { goal: goal, plan: plan, step: 0, left: null, walkIn: st.d > 70 ? st.d : 0 };
     S.offCount = 0;
-    pinLayer.clearLayers();
+    pin('info', null);
     drawRoute();
     S.small = false;
     showRoute();
@@ -522,7 +734,7 @@
     updateRouteProgress();
     return true;
   }
-  function endRoute() { S.route = null; routeLayer.clearLayers(); showIdle(); }
+  function endRoute() { S.route = null; drawRoute(); showIdle(); }
 
   function updateRouteProgress() {
     if (!S.route || !S.pos) return;
@@ -556,6 +768,7 @@
     body.hidden = view === 'idle';
     body.innerHTML = view === 'idle' ? '' : html;
     body.scrollTop = 0;
+    document.body.classList.toggle('sheet-open', view !== 'idle');
     $('side').style.bottom = '';
     requestAnimationFrame(function () {
       if (window.innerWidth < 760) $('side').style.bottom = ($('sheet').offsetHeight + 12) + 'px';
@@ -649,7 +862,7 @@
         : (p && p.rideDown ? 'Includes a gondola ride down · ' : '') + 'via ' + via;
       if (here) sub = via;
       if (isTrap) { sub = topWarning(x.i); bad = true; }
-      else if (!bad && l._state && (l._state.code === 'open' || l._state.code === 'night')) sub += ' \u00b7 ' + l._state.text;
+      else if (!bad && l._state && (l._state.code === 'open' || l._state.code === 'night')) sub += ' · ' + l._state.text;
       return '<button class="row' + (bad ? ' bad' : '') + '" data-lift="' + x.i + '" type="button"><i class="sw lift"></i><span class="t"><b>' + esc(l.name) + '</b><span>' + esc(sub) + '</span></span>' +
         '<span class="m">' + (here ? '' : p.minutes + ' min') + '<span>' + esc(l.resort) + '</span></span></button>';
     }
@@ -659,7 +872,7 @@
       (good.length ? good.map(function (x) { return row(x, false); }).join('') : '<p class="verdict bad">No lift can be reached within your level from here.</p>') + '</div>';
     if (trap.length) html += '<h3>Don’t ride these: no easy way down from the top</h3><div class="rows">' + trap.map(function (x) { return row(x, false, true); }).join('') + '</div>';
     if (hard.length) html += '<h3>Only by a harder run</h3><div class="rows">' + hard.map(function (x) { return row(x, true); }).join('') + '</div>';
-    var eats = d.places.filter(function (p) { return p.kind === 'food' || p.kind === 'toilets'; }).map(function (p, i) {
+    var eats = d.places.filter(function (p) { return p.kind === 'food' || p.kind === 'toilets'; }).map(function (p) {
       return { p: p, dist: R.dist(S.pos.lat, S.pos.lon, p.lat, p.lon) };
     }).sort(function (a, b) { return a.dist - b.dist; }).slice(0, 8);
     if (eats.length) {
@@ -684,10 +897,25 @@
     return s ? { name: name, nodes: [s.node], lat: lat, lon: lon } : null;
   }
 
+  function liftLive(l) {
+    var st = l._state || { code: 'unknown' };
+    if (l.resort === 'Moiwa') return '';
+    if (st.code === 'unknown') return '<p class="verdict note">No live status for this lift right now. Check the lift boards.</p>';
+    var cls = st.code === 'open' ? 'good' : st.code === 'night' ? 'note' : 'bad';
+    return '<p class="verdict ' + cls + '">' + esc(st.text) + (st.note ? '. ' + esc(st.note) : '') + '</p>';
+  }
+  function runNotes(r) {
+    var html = '';
+    if (r.liveHard) html += '<p class="verdict bad">Resort note today: “' + esc(r.live.comment) + '”. Treated as black.</p>';
+    if (r.liveClosed) html += '<p class="verdict bad">The resort feed says this run is closed right now.</p>';
+    else if (r.live && r.live.status === 'OPEN') html += '<p class="verdict good">Open' + (r.live.comment && !r.liveHard ? ' · ' + esc(r.live.comment) : '') + '</p>';
+    if (r.note) html += '<p class="fine" style="margin:0 2px 8px">' + esc(r.note) + '</p>';
+    return html;
+  }
+
   function showInfo(f) {
     S.info = f;
-    pinLayer.clearLayers();
-    L.marker([f.lat, f.lon], { icon: L.divIcon({ className: 'pin', html: '<span></span>', iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(pinLayer);
+    pin('info', f.lat, f.lon);
     var html, btns = '';
     if (f.kind === 'run') {
       var r = f.run, closed = !!S.closed.runs[r.id];
@@ -719,22 +947,6 @@
     sheet(html, 'info');
   }
 
-  function liftLive(l) {
-    var st = l._state || { code: 'unknown' };
-    if (l.resort === 'Moiwa') return '';
-    if (st.code === 'unknown') return '<p class="verdict note">No live status for this lift right now. Check the lift boards.</p>';
-    var cls = st.code === 'open' ? 'good' : st.code === 'night' ? 'note' : 'bad';
-    return '<p class="verdict ' + cls + '">' + esc(st.text) + (st.note ? '. ' + esc(st.note) : '') + '</p>';
-  }
-  function runNotes(r) {
-    var html = '';
-    if (r.liveHard) html += '<p class="verdict bad">Resort note today: “' + esc(r.live.comment) + '”. Treated as black.</p>';
-    if (r.liveClosed) html += '<p class="verdict bad">The resort feed says this run is closed right now.</p>';
-    else if (r.live && r.live.status === 'OPEN') html += '<p class="verdict good">Open' + (r.live.comment && !r.liveHard ? ' · ' + esc(r.live.comment) : '') + '</p>';
-    if (r.note) html += '<p class="fine" style="margin:0 2px 8px">' + esc(r.note) + '</p>';
-    return html;
-  }
-
   function seg(id, value, items) {
     return '<div class="seg" id="' + id + '">' + items.map(function (it) {
       return '<button type="button" data-v="' + it[0] + '" class="' + (String(it[0]) === String(value) ? 'on' : '') + '">' + it[1] + '</button>';
@@ -754,22 +966,33 @@
       toggle('t-live', S.useLive, 'Use live lift status', liveLine()) +
       (nClosed ? '<button class="row" data-act="clear-closed" type="button"><span class="t"><b>Clear “closed today” marks</b><span>' + nClosed + ' marked</span></span></button>' : '') +
       (S.home ? '<button class="row" data-act="forget-home" type="button"><span class="t"><b>Forget my lodge</b><span>Removes the saved spot</span></span></button>' : '') +
+      '<a class="row" href="classic/"><span class="t"><b>Open the simple flat map</b><span>The first version, if this one is slow on your phone</span></span></a>' +
       '<button class="row" data-act="reload" type="button"><span class="t"><b>Check for a newer version</b><span>Map built ' + esc(S.data.meta.built) + '</span></span></button>' +
       '</div>' +
-      '<p class="fine">Unofficial. Runs and lifts come from OpenStreetMap volunteers; heights from GSI Japan. Lift status is read from the public Niseko United feed and can lag, so check the lift boards too. Your location never leaves this phone.</p>', 'settings');
+      '<p class="fine">Unofficial. Runs and lifts come from OpenStreetMap volunteers; heights and photos from GSI Japan. Lift status is read from the public Niseko United feed and can lag, so check the lift boards too. Your location never leaves this phone.</p>', 'settings');
+  }
+  function showLook() {
+    sheet(head('Map look', 'Done') +
+      '<div class="field"><div class="label">Background</div>' + seg('s-look', S.look, [['trail', 'Trail map'], ['photo', 'Satellite'], ['street', 'Street map']]) + '</div>' +
+      '<div class="rows">' +
+      toggle('t-tilt', S.tilt, 'Mountain view (3D)', 'Tilted, uphill at the top, like the trail map. Off: flat with north up.') +
+      '<a class="row" href="https://www.niseko.ne.jp/en/wp-content/uploads/2026/09/2026-27_NU_Trail-Map_EN-scaled.jpg" target="_blank" rel="noopener"><span class="t"><b>Official Niseko United trail map</b><span>Opens the resort’s own picture</span></span></a>' +
+      '<a class="row" href="https://www.grand-hirafu.jp/datas/files/2026/10/26/0d915af57aee2e71fb199905daecf53f22856e95.pdf" target="_blank" rel="noopener"><span class="t"><b>Official Grand Hirafu trail map</b><span>Opens the resort’s own PDF</span></span></a>' +
+      '</div>' +
+      '<p class="fine">Two fingers turn and tilt the map. Trail map is drawn from real map data (forests, buildings, pistes) and works without signal once it has loaded. Satellite is a summer photo; it and the street map need signal.</p>', 'look');
   }
   function showKey() {
     sheet(head('What the map shows') +
       '<div class="key">' +
-      '<i style="border-color:#17884a"></i><span><b>Green</b>: beginner runs</span>' +
-      '<i style="border-color:#d1272c"></i><span><b>Red</b>: intermediate</span>' +
+      '<i style="border-color:#17a352"></i><span><b>Green</b>: beginner runs</span>' +
+      '<i style="border-color:#e02b30"></i><span><b>Red</b>: intermediate</span>' +
       '<i style="border-color:#15130f"></i><span><b>Black</b>: advanced (dashed = expert)</span>' +
       '<i style="border-color:#27355f;border-top-width:3px"></i><span><b>Lifts</b>: filled dot is the bottom, open dot the top</span>' +
-      '<i style="border-color:#1f6fe0;border-top-width:9px;opacity:.5"></i><span><b>Your way</b>, once you pick somewhere to go</span>' +
-      '<i style="border-color:#d1272c;border-top-width:9px;width:9px;border-radius:50%;margin-left:17px"></i><span><b>Red dot at a lift top</b>: no way down from there within your level</span>' +
+      '<i style="border-color:#2f86ff;border-top-width:9px;opacity:.6"></i><span><b>Your way</b>, once you pick somewhere to go</span>' +
+      '<i style="border-color:#e02b30;border-top-width:9px;width:9px;border-radius:50%;margin-left:17px"></i><span><b>Red dot at a lift top</b>: no way down from there within your level</span>' +
       '</div>' +
-      '<p class="fine">Thin, faded runs are above the level you chose. The arrow in a run’s name points downhill. The blue dot is you; the blue fan shows which way the phone is pointing. A purple dot is a practice spot. North is up, so at Grand Hirafu the mountain top is to the left.</p>' +
-      '<p class="fine">Tap any run or lift for its details. Tap <b>Where to?</b> for the easy way to a lift.</p>', 'key');
+      '<p class="fine">Thin, faded runs are above the level you chose. The white arrows on a run point downhill. The blue dot is you; the blue fan shows which way the phone is pointing. A purple dot is a practice spot.</p>' +
+      '<p class="fine">Tap the target button once to follow yourself, twice to make the map turn with you. Tap any run or lift for its details.</p>', 'key');
   }
 
   var toastTimer = null;
@@ -780,20 +1003,26 @@
     toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3800);
   }
 
-  function setLevel(v) { S.level = Number(v); store.set('level', S.level); recheck(); restyle(); buildRunLabels(); updateStatus(); if (S.route) goTo(S.route.goal, true); }
+  function setLevel(v) { S.level = Number(v); store.set('level', S.level); recheck(); refresh(); updateStatus(); if (S.route) goTo(S.route.goal, true); }
   function setRide(v) { S.ride = v; store.set('ride', v); if (S.route) goTo(S.route.goal, true); }
   function setPractice(on) {
     S.practice = on; store.set('practice', on);
-    if (!on && S.pos && S.pos.source === 'pretend') { S.pos = null; map.removeLayer(me); map.removeLayer(accRing); }
+    if (!on && S.pos && S.pos.source === 'pretend') {
+      S.pos = null;
+      if (meOn) { me.remove(); meOn = false; }
+      if (S.ready) map.getSource('acc').setData(EMPTY);
+    }
     updateStatus();
     if (on) toast('Practice mode: tap the map, then “Pretend I’m here”.', 5000);
   }
+  /* First press: show me and follow. Second press: turn the map with the phone. Third: back to follow. */
   function locateMe() {
     startCompass();
-    if (S.practice && S.pos && S.pos.source === 'pretend') { setFollow(true); map.setView([S.pos.lat, S.pos.lon], Math.max(map.getZoom(), 16)); return; }
-    startGPS();
-    if (S.pos) { setFollow(true); map.setView([S.pos.lat, S.pos.lon], Math.max(map.getZoom(), 16)); }
-    else { setFollow(true); toast('Finding you…'); }
+    if (S.pos && S.pos.source === 'pretend' && S.practice) { setFollow('fixed'); centerOnMe(true); return; }
+    if (!S.pos) { startGPS(true); setFollow('fixed'); toast('Finding you…'); return; }
+    if (S.follow === 'fixed' && S.heading !== null) { setFollow('compass'); toast('The map now turns with you.'); }
+    else setFollow('fixed');
+    centerOnMe(true);
   }
 
   /* ------------------------------------------------------------------ taps */
@@ -803,6 +1032,7 @@
     var act = b.getAttribute('data-act'), f = S.info, parentSeg = b.parentNode && b.parentNode.id;
     if (parentSeg === 's-level') { setLevel(b.getAttribute('data-v')); showSettings(); return; }
     if (parentSeg === 's-ride') { setRide(b.getAttribute('data-v')); showSettings(); return; }
+    if (parentSeg === 's-look') { S.look = b.getAttribute('data-v'); store.set('look', S.look); applyLook(); showLook(); return; }
     if (b.hasAttribute('data-lift')) { var l = S.data.lifts[+b.getAttribute('data-lift')]; goTo({ name: l.name, nodes: [l.b], lift: +b.getAttribute('data-lift') }); return; }
     if (b.hasAttribute('data-liftinfo')) { var li2 = S.data.lifts[+b.getAttribute('data-liftinfo')]; showInfo({ kind: 'lift', lift: li2, lat: li2.pts[0][0], lon: li2.pts[0][1] }); return; }
     if (b.hasAttribute('data-place')) {
@@ -811,11 +1041,12 @@
       return;
     }
     switch (act) {
-      case 'close': pinLayer.clearLayers(); if (S.route) showRoute(); else showIdle(); break;
+      case 'close': pin('info', null); if (S.route) showRoute(); else showIdle(); break;
       case 'end': endRoute(); break;
       case 'fit': fitRoute(); break;
       case 'toggle-small': S.small = !S.small; showRoute(); break;
-      case 'locate': locateMe(); showIdle(); break;
+      case 'locate': showIdle(); locateMe(); break;
+      case 'locate-retry': showIdle(); startCompass(); startGPS(true); setFollow('fixed'); toast('Asking the phone for your location…'); break;
       case 'practice-on': setPractice(true); showIdle(); break;
       case 'go-home': goTo(goalForPoint(S.home.lat, S.home.lon, 'my lodge') || { name: 'my lodge', nodes: [] }); break;
       case 'go-info':
@@ -827,42 +1058,45 @@
         break;
       case 'pretend':
         setPos({ lat: f.lat, lon: f.lon, acc: 5, source: 'pretend', t: Date.now() });
-        pinLayer.clearLayers();
+        pin('info', null);
         if (S.route) showRoute(); else showIdle();
         break;
-      case 'save-home': S.home = { lat: f.lat, lon: f.lon }; store.set('home', S.home); drawHome(); toast('Saved. Find it under Where to?'); showIdle(); pinLayer.clearLayers(); break;
+      case 'save-home': S.home = { lat: f.lat, lon: f.lon }; store.set('home', S.home); drawHome(); toast('Saved. Find it under Where to?'); showIdle(); pin('info', null); break;
       case 'forget-home': S.home = null; store.set('home', null); drawHome(); showSettings(); break;
-      case 'close-run': S.closed.runs[f.run.id] ? delete S.closed.runs[f.run.id] : (S.closed.runs[f.run.id] = 1); store.set('closed', S.closed); recheck(); restyle(); showInfo(f); if (S.route) goTo(S.route.goal, true); break;
-      case 'close-lift': S.closed.lifts[f.lift.id] ? delete S.closed.lifts[f.lift.id] : (S.closed.lifts[f.lift.id] = 1); store.set('closed', S.closed); recheck(); restyle(); showInfo(f); if (S.route) goTo(S.route.goal, true); break;
-      case 'clear-closed': S.closed = { day: today(), lifts: {}, runs: {} }; store.set('closed', S.closed); recheck(); restyle(); showSettings(); break;
+      case 'close-run': if (S.closed.runs[f.run.id]) delete S.closed.runs[f.run.id]; else S.closed.runs[f.run.id] = 1; store.set('closed', S.closed); recheck(); refresh(); showInfo(f); if (S.route) goTo(S.route.goal, true); break;
+      case 'close-lift': if (S.closed.lifts[f.lift.id]) delete S.closed.lifts[f.lift.id]; else S.closed.lifts[f.lift.id] = 1; store.set('closed', S.closed); recheck(); refresh(); showInfo(f); if (S.route) goTo(S.route.goal, true); break;
+      case 'clear-closed': S.closed = { day: today(), lifts: {}, runs: {} }; store.set('closed', S.closed); recheck(); refresh(); showSettings(); break;
       case 't-practice': setPractice(!S.practice); showSettings(); break;
-      case 't-live': S.useLive = !S.useLive; store.set('useLive', S.useLive); recheck(); restyle(); buildRunLabels(); if (S.useLive) fetchLive(); if (S.route) goTo(S.route.goal, true); showSettings(); break;
+      case 't-live': S.useLive = !S.useLive; store.set('useLive', S.useLive); recheck(); refresh(); if (S.useLive) fetchLive(); if (S.route) goTo(S.route.goal, true); showSettings(); break;
       case 't-keepon': setKeepOn(!S.keepOn); setTimeout(showSettings, 250); break;
+      case 't-tilt': S.tilt = !S.tilt; store.set('tilt', S.tilt); applyTilt(); showLook(); break;
       case 'reload': location.reload(); break;
     }
   });
+  function back() { if (S.route) showRoute(); else showIdle(); }
   $('btn-whereto').addEventListener('click', function () { startCompass(); showDestinations(); });
   $('btn-level').addEventListener('click', showSettings);
-  $('btn-settings').addEventListener('click', function () { S.view === 'settings' ? (S.route ? showRoute() : showIdle()) : showSettings(); });
-  $('btn-key').addEventListener('click', function () { S.view === 'key' ? (S.route ? showRoute() : showIdle()) : showKey(); });
+  $('btn-settings').addEventListener('click', function () { if (S.view === 'settings') back(); else showSettings(); });
+  $('btn-key').addEventListener('click', function () { if (S.view === 'key') back(); else showKey(); });
+  $('btn-look').addEventListener('click', function () { if (S.view === 'look') back(); else showLook(); });
+  $('btn-view').addEventListener('click', function () { S.tilt = !S.tilt; store.set('tilt', S.tilt); applyTilt(); toast(S.tilt ? 'Mountain view: uphill is at the top.' : 'Flat view: north is at the top.'); });
   $('btn-locate').addEventListener('click', locateMe);
   $('status').addEventListener('click', function () {
     startCompass();
-    if (S.pos) { setFollow(true); map.setView([S.pos.lat, S.pos.lon], Math.max(map.getZoom(), 16)); if (S.loc && S.loc.run) showInfo({ kind: 'run', run: S.loc.run, lat: S.pos.lat, lon: S.pos.lon }); }
+    if (S.pos) {
+      setFollow(S.follow || 'fixed'); centerOnMe(true);
+      if (S.loc && S.loc.run) showInfo({ kind: 'run', run: S.loc.run, lat: S.pos.lat, lon: S.pos.lon });
+    } else if (S.gpsFail) locationHelp();
     else locateMe();
   });
 
-  var homeMarker = null;
-  function drawHome() {
-    if (homeMarker) { map.removeLayer(homeMarker); homeMarker = null; }
-    if (S.home) homeMarker = L.marker([S.home.lat, S.home.lon], { icon: L.divIcon({ className: 'pin home', html: '<span></span>', iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(map);
-  }
-
+  map.on('dragstart', function () { setFollow(false); });
+  map.on('rotatestart', function (e) { if (e.originalEvent && S.follow === 'compass') setFollow('fixed'); });
   map.on('click', function (e) {
     if (!S.net) return;
-    var lat = e.latlng.lat, lon = e.latlng.lng, loc = R.locate(S.net, lat, lon);
-    var mpp = 156543.03 * Math.cos(lat * Math.PI / 180) / Math.pow(2, map.getZoom());
-    var tol = Math.max(18, 26 * mpp);
+    var lat = e.lngLat.lat, lon = e.lngLat.lng, loc = R.locate(S.net, lat, lon);
+    var side = map.unproject([e.point.x + 28, e.point.y]);
+    var tol = Math.max(18, R.dist(lat, lon, side.lat, side.lng));
     var f = { kind: 'spot', lat: lat, lon: lon };
     var runHit = loc.nearRun && loc.runDist <= tol, liftHit = loc.lift && loc.liftDist <= tol;
     if (liftHit && (!runHit || loc.liftDist < loc.runDist * 0.7)) f = { kind: 'lift', lift: loc.lift, lat: lat, lon: lon };
@@ -880,9 +1114,9 @@
   function closeWelcome(withLocation) {
     $('welcome').hidden = true;
     S.started = true; store.set('started', true);
-    if (S.data) { recheck(); restyle(); buildRunLabels(); }
+    if (S.data) { recheck(); refresh(); }
     showIdle();
-    if (withLocation) { startCompass(); startGPS(); setFollow(true); }
+    if (withLocation) { startCompass(); startGPS(true); setFollow('fixed'); }
     updateStatus();
   }
   $('btn-start').addEventListener('click', function () { closeWelcome(true); });
@@ -894,29 +1128,36 @@
   var query = new URLSearchParams(location.search);
   if (S.started || query.has('at')) $('welcome').hidden = true;
 
-  Promise.all([
-    fetch('data.json').then(function (r) { return r.json(); }),
-    fetch('hillshade.json').then(function (r) { return r.json(); }).catch(function () { return null; })
-  ]).then(function (res) {
+  var mapLoaded = new Promise(function (resolve) { map.on('load', resolve); });
+  Promise.all([fetch('data.json').then(function (r) { return r.json(); }), mapLoaded]).then(function (res) {
     S.data = res[0];
     S.net = R.prepare(S.data);
     buildNodeDiff();
     recheck();
-    drawBase(res[1]);
+    addLayers();
     fetchLive();
-    drawHome();
     updateStatus();
+    var hb = [];
+    S.data.lifts.forEach(function (l) { if (l.resort === 'Grand Hirafu') hb = hb.concat(l.coords); });
+    var b = new maplibregl.LngLatBounds(hb[0], hb[0]);
+    hb.forEach(function (c) { b.extend(c); });
+    map.fitBounds(b, { padding: { top: 90, left: 20, right: 20, bottom: 120 }, duration: 0, bearing: S.tilt ? 298 : 0, pitch: S.tilt ? 52 : 0 });
     if (query.has('at')) {                       // for testing: ?at=42.86,140.70
       var at = query.get('at').split(',').map(Number);
       S.practice = true;
       setPos({ lat: at[0], lon: at[1], acc: 5, source: 'pretend', t: Date.now() });
-      map.setView([at[0], at[1]], 16);
+      map.jumpTo({ center: [at[1], at[0]], zoom: 15, bearing: S.tilt ? summitBearing(at[0], at[1]) : 0 });
     } else if (S.started) {
       startGPS();
-      setFollow(true);
+      setFollow('fixed');
       document.addEventListener('touchend', function once() { document.removeEventListener('touchend', once, true); startCompass(); }, true);
       document.addEventListener('click', function once2() { document.removeEventListener('click', once2, true); startCompass(); }, true);
     }
+    // for testing: ?look=photo  ?cam=lon,lat,zoom,bearing,pitch  ?go=<lift number>  ?open=dest|look|key|settings
+    if (query.has('look')) { S.look = query.get('look'); applyLook(); }
+    if (query.has('cam')) { var cm = query.get('cam').split(',').map(Number); map.jumpTo({ center: [cm[0], cm[1]], zoom: cm[2], bearing: cm[3] || 0, pitch: cm[4] || 0 }); }
+    if (query.has('go') && S.data.lifts[+query.get('go')]) goTo({ name: S.data.lifts[+query.get('go')].name, nodes: [S.data.lifts[+query.get('go')].b], lift: +query.get('go') }, true);
+    if (query.has('open')) { var op = { dest: showDestinations, look: showLook, key: showKey, settings: showSettings }[query.get('open')]; if (op) op(); }
   }).catch(function (err) {
     $('status').innerHTML = 'The map did not load<small>Check your signal and reload</small>';
     if (window.console) console.error(err);

@@ -1,20 +1,41 @@
 /* Keeps a copy of the app on the phone so it still opens with weak or no signal.
-   Online: always fetch the newest files (and refresh the copy). Offline or slow: use the copy. */
-var CACHE = 'easyway-v3';
-var FILES = ['./', 'index.html', 'style.css?v=3', 'app.js?v=3', 'route.js?v=3', 'data.json', 'hillshade.json',
-  'hillshade.png', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+   App files: fetch the newest when online (and refresh the copy); offline or slow, use the copy.
+   Map pictures (satellite, street): keep each one after its first use, so places you have looked at still show. */
+var CACHE = 'easyway-v4';
+var TILES = 'easyway-tiles-1';
+var TILE_HOSTS = ['cyberjapandata.gsi.go.jp', 'tile.openstreetmap.org'];
+var FILES = ['./', 'index.html', 'style.css?v=4', 'app.js?v=4', 'route.js?v=4', 'data.json', 'scene.json',
+  'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png',
+  'fonts/Noto%20Sans%20Medium/0-255.pbf', 'fonts/Noto%20Sans%20Italic/0-255.pbf',
+  'fonts/Noto%20Sans%20Medium/12288-12543.pbf', 'fonts/Noto%20Sans%20Italic/12288-12543.pbf'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+    return Promise.all(keys.filter(function (k) { return k !== CACHE && k !== TILES; }).map(function (k) { return caches.delete(k); }));
   }).then(function () { return self.clients.claim(); }));
 });
+
+function tile(req) {
+  return caches.open(TILES).then(function (c) {
+    return c.match(req).then(function (hit) {
+      if (hit) return hit;
+      return fetch(req).then(function (res) {
+        if (res && res.ok) c.put(req, res.clone());
+        return res;
+      });
+    });
+  });
+}
+
 self.addEventListener('fetch', function (e) {
   var req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (req.method !== 'GET') return;
+  var url = new URL(req.url);
+  if (TILE_HOSTS.indexOf(url.hostname) >= 0) { e.respondWith(tile(req)); return; }
+  if (url.origin !== self.location.origin) return;
   e.respondWith(new Promise(function (resolve) {
     var done = false;
     var timer = setTimeout(function () {
