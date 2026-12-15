@@ -12,9 +12,9 @@ The app is the same map, wrapped so it can keep reading GPS while the screen is 
 1. **Plug in:** connect the iPhone to this Mac with a cable. Unlock it and tap **Trust** if it asks.
 2. **Developer mode:** on the iPhone, Settings, Privacy & Security, **Developer Mode**, on. The phone restarts; tap **Turn On** after.
 3. **Open the project:** double-click `EasyWay.xcodeproj` in this folder. Xcode opens.
-4. **Sign in:** Xcode menu, Settings, **Accounts**, the **+** button, Apple ID. Sign in with your own Apple ID.
-5. **Pick your team:** click **EasyWay** at the top of the left list, then the **Signing & Capabilities** tab. Under **Team**, choose your name ("Personal Team").
-6. **Make the name yours:** in the same tab, change **Bundle Identifier** from `app.easyway.niseko` to something only you would use, for example `app.easyway.niseko.yourname`. Xcode complains until it is unique.
+4. **Sign in:** in **Xcode → Settings → Accounts**, add your Apple ID. Close Settings to return to the project window.
+5. **Pick your team:** if the project window is missing, open `EasyWay.xcodeproj` again. Press **⌘1** to show the project navigator. Click the blue **EasyWay** project icon, then select **EasyWay** under **Targets**. Open **Signing & Capabilities**, turn on **Automatically manage signing**, and choose your **Personal Team**.
+6. **If Xcode says the bundle ID is unavailable:** change **Bundle Identifier** from `app.easyway.niseko` to something unique, for example `app.easyway.niseko.yourname`.
 7. **Choose the phone:** at the top of the Xcode window, click the device name and pick your iPhone.
 8. **Install:** press the **Play** button (or Cmd R). The first time takes a few minutes.
 9. **Trust yourself on the phone:** if the phone says "Untrusted Developer", go to Settings, General, **VPN & Device Management**, tap your Apple ID, **Trust**.

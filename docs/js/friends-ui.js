@@ -24,6 +24,8 @@
   var TEST_SEND = Q.get('friendstest') === '1';
   var MOCK = Q.get('friendsmock');                 // null in real use
   var NATIVE = !!window.__easywayNative;
+  var relayMeta = document.querySelector('meta[name="easyway-live-relay"]');
+  var relay = relayMeta && relayMeta.content.trim();
   var VIEW = 'friends';
 
   /* The styles are in their own small file. Link it here so the page needs no change. */
@@ -182,6 +184,8 @@
     if (MOCK) {
       if (window.__friendsMock) window.__friendsMock.stop();
       var m = mockRelay(tidy, MOCK); o.fetch = m.fetch; o.EventSource = m.EventSource;
+    } else if (relay) {
+      o.liveEndpoint = relay;
     }
     var made;
     try { made = F.create(o); } catch (e) { Ski.toast(e.message || t('This phone cannot join a family group.')); return false; }
@@ -230,7 +234,7 @@
     drawMarkers();
     var on = people.some(function (p) { return !p.stale; });
     if (on !== badge) { badge = on; Ski.setBadge('friends', on); }
-    var sig = JSON.stringify([code, sharing, heldPretend, !!Ski.pos, st && [st.connected, st.sending, st.error, st.lastSentAt],
+    var sig = JSON.stringify([code, sharing, heldPretend, !!Ski.pos, st && [st.connected, st.sending, st.error, st.live, !!st.lastSentAt],
       people.map(function (p) { return [p.id, p.name, p.color, p.status, p.where, p.stale]; })]);
     if (sig !== lastSig) { lastSig = sig; rerender(); }
   }
@@ -306,13 +310,13 @@
   }
 
   function noticesHtml() {
-    var out = '', err = st && st.error, T = F.TEXT;
+    var out = '', err = st && !st.live && st.error, T = F.TEXT;
     if (err) {
       var bad = err === T.relayDay || err === T.ownDay;
       var more = err === T.noSignal ? (people.length ? t('The places below are the last ones we heard.') : '') :
         err === T.relayDay ? t('Switching between Wi-Fi and mobile data may help.') : '';
       out += '<p class="verdict ' + (bad ? 'bad' : 'note') + '">' + (more ? two(esc(err), more) : esc(err)) + '</p>';
-    } else if (st && !st.connected) {
+    } else if (st && !st.connected && !st.live) {
       out += '<p class="verdict note">' + t('Connecting to your family\u2026') + '</p>';
     }
     if (sharing && heldPretend) out += '<p class="verdict note">' + t('You are on a practice spot, so your place is not shared.') + '</p>';
@@ -324,7 +328,9 @@
   }
 
   function shareSwitchHtml() {
-    var line = sharing
+    var line = sharing && st && st.live
+      ? t('Moving locations can update every few seconds while this map is open.')
+      : sharing
       ? (NATIVE ? t('Your family sees where you are. It updates every few minutes, not live.')
                 : t('Your family sees where you are. It updates every few minutes, not live, and only while this map is open.'))
       : t('When on, your family sees where you are, updated every few minutes while this map is open.');

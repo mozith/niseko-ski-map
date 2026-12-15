@@ -30,6 +30,7 @@ A plain web page: no build step, no npm packages in the page, no framework. Ever
 | `docs/js/record-ui.js` | Record tab, pocket mode, day summary, replay | feature `record` |
 | `docs/js/logbook.js` | saved days, season totals | feature `logbook` |
 | `docs/js/friends-core.js` | encrypted family location sharing over a relay | `SkiFriends` |
+| `docs/js/live-link.js` | fast encrypted location updates over WebSocket | `SkiLiveLink` |
 | `docs/js/friends-ui.js` | Friends tab and family markers on the map | feature `friends` |
 | `docs/js/conditions-core.js` | weather, snow forecast, resort facts | `SkiWeather` |
 | `docs/js/conditions-ui.js` | Snow and weather screen | feature `conditions` |
@@ -37,6 +38,10 @@ A plain web page: no build step, no npm packages in the page, no framework. Ever
 | `docs/data.json`, `scene.json`, `contours.json`, `terrain/`, `fonts/` | map data built by `tools/` | |
 
 Script order in `index.html`: maplibre, icons, route, app (core), then each `-core.js`, then each screen file.
+
+Friends loads `live-link.js` after `friends-core.js`. The `easyway-live-relay` meta tag in `docs/index.html` points at the Worker's `wss://` endpoint ending in `/friends`. The fast channel sends encrypted updates while the map is open, at most once every three seconds. It derives a separate room ID from the family code. The Worker forwards ciphertext between connected peers without storing the updates. The existing ntfy relay continues to carry updates for late joiners and older clients.
+
+Run `node tests/live-link.test.js` to check movement, ordering, opt-out and the ntfy fallback. With Node 24, set `EASYWAY_TEST_RELAY` to the WebSocket endpoint ending in `/friends` to repeat the exchange using generated test positions. The test sends the origin `https://mozith.github.io` unless `EASYWAY_TEST_ORIGIN` is set. Deploy the Worker with `npx wrangler deploy --config relay/wrangler.toml` from the app folder. `GET /health` checks the deployed Worker.
 
 ## The screen layout
 - Full-screen map. A status bar at the top (which run you are on). Round buttons at the sides.

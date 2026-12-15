@@ -207,6 +207,18 @@
     });
   }
 
+  /* One more slow hash of the code with a salt of the caller's own, as hex. Used by the fast channel
+     (live-link.js) for its own topic, so that topic differs from the relay's and is just as slow to guess from. */
+  function topicFrom(code, salt, bits, cr) {
+    cr = cryptoOf(cr);
+    var c = compact(code);
+    if (c.length < MIN_CODE) return Promise.reject(new Error(T('That family code is too short.')));
+    if (!salt || salt === SALT_KEY || salt === SALT_TOPIC) return Promise.reject(new Error('use a salt of your own'));
+    return cr.subtle.importKey('raw', utf8(c), 'PBKDF2', false, ['deriveBits']).then(function (base) {
+      return cr.subtle.deriveBits({ name: 'PBKDF2', salt: utf8(salt), iterations: ROUNDS, hash: 'SHA-256' }, base, bits || 160);
+    }).then(function (b) { return hex(new Uint8Array(b)); });
+  }
+
   /* Lock one message. A new random 12-byte IV each time; padded so its length gives nothing away. */
   function seal(keys, obj, cr) {
     cr = cryptoOf(cr);
@@ -270,7 +282,7 @@
 
     var keys = null, running = false, timer = null;
     var listeners = { members: [], state: [] };
-    var people = {};                 // id -> last news (or a note that they left)
+    var people = Object.create(null); // id -> last news (or a note that they left)
     var lastMembersSig = '', lastStateSig = '';
 
     // listening
@@ -281,10 +293,15 @@
 
     // sending
     var sharing = false, cur = null, sent = null;
-    var lastSentAt = null, inFlight = false, blockedUntil = 0, sendFails = 0, sendErr = null;
+    var lastSentAt = null, inFlight = 0, blockedUntil = 0, sendFails = 0, sendErr = null;
+    var shareEpoch = 0;
     var tokens = LIMITS.tokenStart, lastRefill = null;
     var sentLog = loadLog();
     var sendWork = Promise.resolve();
+    var lastWireAt = -Infinity;
+
+    // the fast channel (live-link.js), when there is one
+    var live = null, liveAt = null;
 
     function loadLog() {
       try {
@@ -322,7 +339,7 @@
     }
     function pushMembers(force) {
       var list = members();
-      var sig = list.map(function (m) { return m.id + ':' + m.seen + ':' + m.stale; }).join('|');
+      var sig = list.map(function (m) { return m.id + ':' + people[m.id].raw + ':' + m.stale; }).join('|');
       if (!force && sig === lastMembersSig) return;
       lastMembersSig = sig;
       emit('members', list);
@@ -337,13 +354,17 @@
       if (typeof p.ts !== 'number' || !isFinite(p.ts)) return;
       var now = clock(), ts = Math.min(p.ts, now);
       if (now - ts > LIMITS.dropMs) return;
+      /* Order by the sender's own clock (not cut to ours), so that with two channels an older message that
+         comes in late never wins over a newer one. Capped a little ahead of our clock, so a phone whose clock
+         runs far ahead cannot lock its own later news out. */
+      var raw = Math.min(p.ts, now + 600000);
       var old = people[p.id];
-      if (old && old.ts >= ts) return;                       // old news, or a replay
+      if (old && old.raw >= raw) return;                     // old news, or a replay
       if (!old && Object.keys(people).length >= 30) return;
-      if (p.st === 'off') { people[p.id] = { id: p.id, off: true, ts: ts }; return; }
+      if (p.st === 'off') { people[p.id] = { id: p.id, off: true, ts: ts, raw: raw }; return; }
       if (!goodPlace(p.la, p.lo)) return;
       people[p.id] = {
-        id: p.id, ts: ts, name: cut(p.n || '?', 20), color: cut(p.c || '', 20),
+        id: p.id, ts: ts, raw: raw, name: cut(p.n || '?', 20), color: cut(p.c || '', 20),
         lat: p.la, lon: p.lo, acc: num(p.ac, 0), heading: num(p.hd, 0), speed: num(p.sp, 1),
         status: STATUSES[p.st] ? p.st : 'idle', where: cut(p.w || '', 40), t: num(p.t, 0)
       };
@@ -423,7 +444,9 @@
     }
 
     function maybeSend(now) {
-      if (!running || !keys || !sharing || !cur || inFlight) return;
+      if (!running || !keys || !sharing || !cur) return;
+      sendLive(now);
+      if (inFlight) return;
       trimLog(now);
       var left = allowance() - sentLog.length;
       if (lastRefill === null) lastRefill = now;
@@ -449,9 +472,10 @@
     }
 
     function wire(snap, off) {
-      if (off) return { v: 1, id: me.id, st: 'off', ts: clock() };
+      var ts = lastWireAt = Math.max(clock(), lastWireAt + 1);
+      if (off) return { v: 1, id: me.id, st: 'off', ts: ts };
       return { v: 1, id: me.id, n: me.name, c: me.color, la: snap.lat, lo: snap.lon, ac: snap.acc, hd: snap.heading,
-        sp: snap.speed, st: snap.status, w: snap.where, t: snap.t, ts: clock() };
+        sp: snap.speed, st: snap.status, w: snap.where, t: snap.t, ts: ts };
     }
 
     function timedFetch(url, init, ms) {
@@ -464,16 +488,17 @@
     /* Put one message on the relay. The body is the scrambled text and nothing else:
        no headers of ours, nothing in the address but the topic. */
     function post(snap, off) {
-      inFlight = true;
+      inFlight++;
+      var message = wire(snap, off), epoch = shareEpoch;
       var job = function () {
-        return seal(keys, wire(snap, off), cr).then(function (body) {
+        return seal(keys, message, cr).then(function (body) {
           return timedFetch(relay + '/' + keys.topic, { method: 'POST', body: body, keepalive: true }, off ? 4000 : 15000);
         }).then(function (res) {
           var now = clock();
           if (res.ok) {
             noteSent(now);
             lastSentAt = now; sendFails = 0; sendErr = null; blockedUntil = 0;
-            if (!off) sent = snap;
+            if (!off && sharing && epoch === shareEpoch) sent = snap;
             return;
           }
           if (res.status === 429) return res.text().then(null, function () { return ''; }).then(function (text) {
@@ -484,7 +509,7 @@
         }, function () {
           sendErr = TEXT.noSignal;
           holdOff(clock(), 15000, 300000);
-        }).then(function () { inFlight = false; pushState(); });
+        }).then(function () { inFlight--; pushState(); });
       };
       sendWork = sendWork.then(job, job);
       return sendWork;
@@ -513,12 +538,46 @@
       }
     }
 
+    /* ---- the fast channel ----
+       A second line over a configured WebSocket relay, made by live-link.js. Same key, its own topic, its own pace
+       (moves of 10 m, at most every 3 s, a heartbeat every 30 s). News from it goes into the same list as the
+       relay's, and the newest wins. Without live-link.js, or with it down, everything works as before. */
+    function startLive() {
+      var L = opts.live || G.SkiLiveLink;
+      if (!opts.liveEndpoint || !L || live) return;
+      var mine;
+      try {
+        mine = live = L.channel({
+          code: opts.code, key: keys.key, crypto: cr, WebSocket: opts.WebSocket, endpoint: opts.liveEndpoint,
+          now: clock, random: rand,
+          onNews: function (p) { if (live !== mine || !running) return; takeNews(p); pushMembers(false); },
+          onState: function () { if (live !== mine || !running) return; sendLive(clock()); pushState(); }
+        });
+        mine.start().catch(function () {
+          if (live !== mine) return;
+          mine.stop();
+          live = null;
+          pushState();
+        });
+      } catch (e) { live = null; }
+    }
+    function liveUp() { return !!(live && live.up()); }
+    function sendLive(now) {
+      if (!live || !running || !keys || !sharing || !cur) return;
+      var snap = cur, epoch = shareEpoch;
+      live.offer(snap, function () { return wire(snap, false); }).then(function (sent) {
+        if (sent && sharing && epoch === shareEpoch) { liveAt = now; pushState(); }
+      });
+    }
+
     /* ---- state ---- */
     function state() {
       var now = clock();
       trimLog(now);
       return {
-        connected: connected, sending: sharing, lastSentAt: lastSentAt,
+        connected: connected, sending: sharing,
+        lastSentAt: lastSentAt === null && liveAt === null ? null : Math.max(lastSentAt || 0, liveAt || 0),
+        live: liveUp(),
         error: (sharing && sendErr) || connErr || null,
         sentToday: sentLog.length, allowance: allowance(),
         retryAt: sharing && blockedUntil > now ? blockedUntil : null
@@ -538,6 +597,7 @@
         var now = clock();
         if (es && now - lastHeard > LIMITS.quietMs) { connFails = 0; lineDown(); reconnectAt = now; }
         if (!es && reconnectAt !== null && now >= reconnectAt) connect();
+        if (live) live.tick();
         agePeople(now);
         maybeSend(now);
         pushState();
@@ -552,6 +612,7 @@
       derive(opts.code, cr).then(function (k) {
         if (!running) return;
         keys = k;
+        startLive();
         return loadRecent().then(function () {
           if (!running) return;
           connect();
@@ -566,10 +627,13 @@
     }
 
     function sayOff() {
-      var was = sharing && sent;
-      sharing = false; cur = null; sent = null;
-      if (!was || !keys || clock() < blockedUntil) return Promise.resolve();
-      return post(null, true);
+      var was = sharing && (sent || inFlight);
+      var fast = live && sharing && keys ? live.off(wire(null, true)) : null;
+      shareEpoch++;
+      sharing = false; cur = null; sent = null; liveAt = null;
+      var slow = !was || !keys || clock() < blockedUntil ? null : post(null, true);
+      if (!fast) return slow || Promise.resolve();
+      return Promise.all([slow, fast.then(null, function () {})]).then(function () {});
     }
 
     function stop() {
@@ -578,9 +642,10 @@
         running = false;
         if (timer) { clearInterval(timer); timer = null; }
         if (es) { try { es.close(); } catch (e) { /* already gone */ } }
+        if (live) { live.stop(); live = null; }
         es = null; connected = false; reconnectAt = null; connErr = null; sendErr = null;
         if (startDone) { startDone(false); startDone = null; }
-        people = {};
+        people = Object.create(null);
         pushMembers(false);
         pushState();
       });
@@ -611,6 +676,7 @@
     newCode: newCode, normalise: normalise, valid: valid, create: create,
     inviteLink: inviteLink, readInvite: readInvite,
     derive: derive, seal: seal, unseal: unseal, codeBits: codeBits,
+    topicFrom: topicFrom, metres: metres,
     LIMITS: LIMITS, TEXT: TEXT, ROUNDS: ROUNDS, WORDS: WORDS
   };
 });

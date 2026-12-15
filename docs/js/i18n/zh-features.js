@@ -46,6 +46,7 @@
     'Show where I am': '显示我的位置',
     'Share my location': '共享我的位置',
     'Your family sees where you are. It updates every few minutes, not live.': '家人能看到你在哪里。每隔几分钟更新一次，不是实时的。',
+    'Moving locations can update every few seconds while this map is open.': '地图打开时，移动中的位置可以每隔几秒更新一次。',
     'Your family sees where you are. It updates every few minutes, not live, and only while this map is open.': '家人能看到你在哪里。每隔几分钟更新一次，不是实时的，而且只在这个地图打开时更新。',
     'When on, your family sees where you are, updated every few minutes while this map is open.': '打开后，家人能看到你在哪里。地图打开时，每隔几分钟更新一次。',
     'Your family': '你的家人',
