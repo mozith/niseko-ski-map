@@ -2,11 +2,16 @@
 
 const FAMILY = { lat: 42.860849, lon: 140.697027 };
 const AT = '?at=' + FAMILY.lat + ',' + FAMILY.lon;
+const OUTSIDE = ['*://web-api.yukiyama.biz/*', '*://api.open-meteo.com/*', '*://ntfy.sh/*', '*://*.workers.dev/*',
+  '*://cyberjapandata.gsi.go.jp/*', '*://tile.openstreetmap.org/*', 'wss://*', 'ws://*'];
 
 async function phone(t, rel = AT) {
   await t.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true });
-  // All app assets are local. Never contact live weather, lifts or family services.
-  await t.block(['https://*', 'http://ntfy.sh/*', 'wss://*', 'ws://*']);
+  // Never contact live weather, lifts, map pictures or family services. On a local
+  // test server that is every https address; on the published site, the app's own
+  // host must stay reachable, so the outside hosts are listed instead.
+  const local = /^http:\/\/(127\.0\.0\.1|localhost)/.test(t.base);
+  await t.block(local ? ['https://*', 'http://ntfy.sh/*', 'wss://*', 'ws://*'] : OUTSIDE);
   await t.goto(rel);
   if (!rel) await t.tap('#btn-browse');
   await t.ready();
