@@ -745,6 +745,9 @@
     var root = body.querySelector('#lb-root');
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
+    root.addEventListener('pointerdown', function (e) {
+      if (e.target.id === 'lb-rp-range') stopReplay();
+    });
     return root;
   }
   function storageLine() {
@@ -758,6 +761,18 @@
     list().then(drawList, function () { drawList([]); });
     return true;
   }
+  function listKey(n) {
+    return n.nodeType === 1 ? n.tagName + ':' + (n.getAttribute('data-lb-day') || n.getAttribute('data-lb-season') ||
+      n.getAttribute('data-lb') || n.getAttribute('data-act') || '') : String(n.nodeType);
+  }
+  function updateList(html) {
+    var root = document.getElementById('lb-root');
+    if (!root || root.__lbList === html) return;
+    var next = document.createElement('div');
+    next.innerHTML = html;
+    Ski.sheet.patchChildren(root, next, listKey);
+    root.__lbList = html;
+  }
   function drawList(rows) {
     if (Ski.state.view !== VIEW_LIST) return;
     var now = Date.now(), html = head(T('Logbook'));
@@ -765,7 +780,7 @@
       html += '<div class="k-empty"><span class="k-empty-icon">' + ic('logbook', 36) + '</span><b>' + T('No days yet') + '</b>' +
         '<p>' + T('Record a day on the mountain and it shows up here: every run and lift, your top speed, and a replay on the map.') + '</p>' +
         '<button class="k-btn is-primary is-block" data-lb="record" type="button">' + ic('record', 20) + T('Go to Record') + '</button></div>' + storageLine();
-      show(html, VIEW_LIST);
+      updateList(html);
       return;
     }
     var S = seasonSums(rows, now), s = S.season, a = S.all;
@@ -784,7 +799,7 @@
       html += '<p class="lb-alltime"><b>' + T('All time') + '</b> ' + countText(a.days, 'day', 'days') + ' · ' + countText(a.runs, 'run', 'runs') + ' · ' + T('{m} down', { m: metres(a.vertical) }) + ' · ' + km(a.distance) + ' · ' + T('top {speed}', { speed: speed(a.topSpeed) }) + '</p>';
     }
     bySeason(rows).forEach(function (g) {
-      html += '<h3>' + (g.year === S.year ? T('Your days') : T('{season} season', { season: g.label })) + '</h3><div class="k-list">';
+      html += '<h3>' + (g.year === S.year ? T('Your days') : T('{season} season', { season: g.label })) + '</h3><div class="k-list" data-lb-season="' + g.year + '">';
       g.rows.forEach(function (r) {
         var t = r.totals || {}, ol = openLabel(r, now), d = new Date(r.startedAt);
         html += '<button type="button" class="k-item" data-lb-day="' + esc(r.id) + '">' +
@@ -799,13 +814,7 @@
       html += '</div>';
     });
     html += storageLine() + '<p class="fine">' + T('Days are kept on this phone only. Numbers come from the phone’s GPS and can be a little off.') + '</p>';
-    var keep = document.getElementById('sheet-body') ? document.getElementById('sheet-body').scrollTop : 0;
-    // A day in progress is saved every minute. If nothing on the list changed, leave it alone so a tap is never lost.
-    var cur = document.getElementById('lb-root');
-    if (cur && cur.__lbList === html) return;
-    show(html, VIEW_LIST).__lbList = html;
-    var sb = document.getElementById('sheet-body');
-    if (sb && keep) sb.scrollTop = keep;
+    updateList(html);
   }
 
   /* ---------------------------------------------------------------- the day */
@@ -818,9 +827,9 @@
       drawDay(d, fromList);
       return true;
     }
-    show(head(T('Your day'), '', fromList) + '<p class="sub">' + T('Opening the day…') + '</p>', VIEW_DAY);
+    var loading = show(head(T('Your day'), '', fromList) + '<p class="sub">' + T('Opening the day…') + '</p>', VIEW_DAY);
     get(idOrDay).then(function (day) {
-      if (Ski.state.view !== VIEW_DAY) return;
+      if (Ski.state.view !== VIEW_DAY || !loading.isConnected) return;
       if (!day) { show(head(T('Day not found'), '', fromList) + '<p class="sub">' + T('This day is no longer on this phone.') + '</p>', VIEW_DAY); return; }
       drawDay(normalizeDay(day), fromList);
     });
@@ -975,7 +984,7 @@
     if (rp.raf) cancelAnimationFrame(rp.raf);
     rp.raf = 0; rp.last = 0;
     var b = document.querySelector('#lb-root [data-lb="play"]');
-    if (b) { b.innerHTML = ic('play', 24); b.setAttribute('aria-label', T('Play')); }
+    if (b && b.getAttribute('aria-label') !== T('Play')) { b.innerHTML = ic('play', 24); b.setAttribute('aria-label', T('Play')); }
   }
   function startReplay() {
     if (!cur || cur.track.length < 2) return;
@@ -1004,13 +1013,15 @@
     var root = document.getElementById('lb-root');
     if (root) {
       var q = function (id) { return root.querySelector('#' + id); };
-      if (q('lb-rp-time')) q('lb-rp-time').textContent = clock(rp.t);
+      var text = function (id, value) { var el = q(id); if (el && el.textContent !== value) el.textContent = value; };
+      text('lb-rp-time', clock(rp.t));
       if (q('lb-rp-where') && !(quiet && rp.t === cur.track[0][2])) {
-        q('lb-rp-where').innerHTML = (w.type === 'run' && num(w.diff) ? '<i class="k-mark ' + levelCls(w.diff) + '"></i>' : w.type === 'lift' ? '<i class="k-mark is-lift"></i>' : '') + esc(w.text);
+        var where = q('lb-rp-where'), html = (w.type === 'run' && num(w.diff) ? '<i class="k-mark ' + levelCls(w.diff) + '"></i>' : w.type === 'lift' ? '<i class="k-mark is-lift"></i>' : '') + esc(w.text);
+        if (where.__lbHtml !== html) { where.innerHTML = html; where.__lbHtml = html; }
       }
-      if (q('lb-rp-speed')) q('lb-rp-speed').textContent = String(kmh(p.speed));
-      if (q('lb-rp-alt')) q('lb-rp-alt').textContent = num(p.alt) ? group(p.alt) : '–';
-      if (q('lb-rp-range') && document.activeElement !== q('lb-rp-range')) q('lb-rp-range').value = String(Math.round(rp.t));
+      text('lb-rp-speed', String(kmh(p.speed)));
+      text('lb-rp-alt', num(p.alt) ? group(p.alt) : '–');
+      if (q('lb-rp-range')) q('lb-rp-range').value = String(Math.round(rp.t));
       Array.prototype.forEach.call(root.querySelectorAll('svg.lb-chart'), function (svg) {
         var t0 = +svg.getAttribute('data-t0'), t1 = +svg.getAttribute('data-t1'), L = +svg.getAttribute('data-l'), PW = +svg.getAttribute('data-pw');
         var x = L + (rp.t - t0) / (t1 - t0) * PW, line = svg.querySelector('.lb-cross');
@@ -1242,7 +1253,7 @@
     if (act === 'delete') { deleteDay(); return; }
   }
   function onInput(e) {
-    if (e.target && e.target.id === 'lb-rp-range') { rp.t = +e.target.value; paintReplay(false); }
+    if (e.target && e.target.id === 'lb-rp-range') { stopReplay(); rp.t = +e.target.value; paintReplay(false); }
   }
   document.addEventListener('keydown', function (e) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.hasAttribute && e.target.hasAttribute('data-lb-seg') && e.target.closest('#lb-root')) {

@@ -132,7 +132,7 @@
     return { code: 'unknown', text: '' };
   }
   /* Works out which lifts the way-finder must avoid, and today's notes on runs. */
-  function recheck() {
+  function recheck(previous) {
     var blocked = {};
     S.data.lifts.forEach(function (l) {
       l._state = liftState(l);
@@ -150,7 +150,9 @@
     }
     S.data.runs.forEach(one);
     S.data.areas.forEach(one);
-    checkLiftTops();
+    var changed = previous === undefined || liveSignature() !== previous;
+    if (changed) checkLiftTops();
+    return changed;
   }
   function liveSignature() {
     return Object.keys(S.blockedLifts || {}).sort().join(',') + '|' +
@@ -166,7 +168,7 @@
     });
   }
   function fetchLive() {
-    if (!S.useLive || !S.data || document.visibilityState === 'hidden') return;
+    if (!S.useLive || !S.data || S.liveLoading || document.visibilityState === 'hidden') return;
     S.liveLoading = true;
     var jobs = [];
     [390, 379, 394, 393].forEach(function (a) {
@@ -185,13 +187,14 @@
         });
       });
       var before = liveSignature();
+      var areaDiffs = S.data.areas.map(function (a) { return a.diff; });
       if (got) S.live = { ok: true, at: Date.now(), lifts: Object.assign({}, S.live.lifts, lifts), runs: Object.assign({}, S.live.runs, runs) };
       S.liveLoading = false;
-      recheck();
-      refresh();
+      var changed = recheck(before);
+      if (changed || S.data.areas.some(function (a, i) { return a.diff !== areaDiffs[i]; })) refresh();
       emit('live', S.live);
-      if (S.view === 'lifts') { var keep = $('sheet-body').scrollTop; showLifts(); $('sheet-body').scrollTop = keep; }
-      if (liveSignature() !== before) {
+      if (S.view === 'lifts') updateLiftBoard();
+      if (changed) {
         updateStatus();
         if (S.route && goTo(S.route.goal, true)) toast(tr('Lift status changed: your way was worked out again.'));
       }
@@ -737,12 +740,38 @@
     } else listen();
   }
 
+  var wakeRequest = 0;
+  function syncKeepOn() {
+    var button = $('sheet-body').querySelector('[data-act="t-keepon"]');
+    if (button) {
+      button.classList.toggle('on', S.keepOn);
+      button.setAttribute('aria-checked', String(S.keepOn));
+    }
+  }
   function setKeepOn(on) {
+    var request = ++wakeRequest;
     S.keepOn = on;
-    if (on && navigator.wakeLock) {
-      navigator.wakeLock.request('screen').then(function (l) { S.wakeLock = l; }).catch(function () { toast(tr('This phone would not keep the screen on.')); S.keepOn = false; });
-    } else if (S.wakeLock) { S.wakeLock.release(); S.wakeLock = null; }
-    if (on && !navigator.wakeLock) { toast(tr('Keeping the screen on is not supported here.')); S.keepOn = false; }
+    syncKeepOn();
+    if (!on) {
+      if (S.wakeLock) { S.wakeLock.release().catch(function () {}); S.wakeLock = null; }
+      return;
+    }
+    if (S.wakeLock && !S.wakeLock.released) return;
+    if (!navigator.wakeLock) {
+      S.keepOn = false;
+      syncKeepOn();
+      toast(tr('Keeping the screen on is not supported here.'));
+      return;
+    }
+    navigator.wakeLock.request('screen').then(function (lock) {
+      if (request !== wakeRequest) { lock.release().catch(function () {}); return; }
+      S.wakeLock = lock;
+    }, function () {
+      if (request !== wakeRequest) return;
+      S.keepOn = false;
+      syncKeepOn();
+      toast(tr('This phone would not keep the screen on.'));
+    });
   }
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && S.keepOn) setKeepOn(true);
@@ -954,6 +983,20 @@
         '<span class="k-tab-icon">' + icon(t.icon, 24) + (t.badge ? '<i class="k-tab-badge"></i>' : '') + '</span><span class="k-tab-label">' + esc(t.label) + '</span></button>';
     }).join('');
   }
+  function setBadge(id, on) {
+    var tab = tabs.find(function (t) { return t.id === id; });
+    if (!tab || !!tab.badge === !!on) return;
+    tab.badge = !!on;
+    var button = $('tabs').querySelector('[data-tab="' + id + '"] .k-tab-icon');
+    if (!button) return;
+    var badge = button.querySelector('.k-tab-badge');
+    if (on && !badge) {
+      badge = document.createElement('i');
+      badge.className = 'k-tab-badge';
+      button.appendChild(badge);
+    }
+    if (!on && badge) badge.remove();
+  }
   function addTab(t) { upsert(tabs, t); tabs.sort(byOrder); drawTabs(); }
   function setTab(id) {
     if (!tabs.some(function (t) { return t.id === id; })) return;
@@ -965,11 +1008,23 @@
   }
   var sheetKey = '', sheetSizes = Object.create(null), sheetDrag = null, sheetRender = 0;
   var sheetLimits = { small: 134, large: 360 }, sheetClickSuppressed = false;
+  var sheetFrame = null, sheetCameraOffset = null;
   function sizeSide() {
-    requestAnimationFrame(function () {
+    if (sheetFrame !== null) return;
+    sheetFrame = requestAnimationFrame(function () {
+      sheetFrame = null;
       var h = (window.innerHeight - $('sheet').getBoundingClientRect().top + 10) + 'px';
       $('side').style.bottom = h;
       $('sideL').style.bottom = h;
+      // GPS can redraw the same panel repeatedly. Only a real layout change needs
+      // another camera adjustment, and a drag should settle before moving the map.
+      if (!sheetDrag) {
+        var offset = visibleOffset(), changed = sheetCameraOffset !== offset[1];
+        sheetCameraOffset = offset[1];
+        if (changed && S.follow && S.pos && S.ready) {
+          map.easeTo({ center: [S.pos.lon, S.pos.lat], duration: 250, offset: offset });
+        }
+      }
     });
   }
   function setSheetSmall(small) {
@@ -978,7 +1033,6 @@
     $('sheet-grab').setAttribute('aria-expanded', String(!small));
     $('sheet-grab-label').textContent = tr(small ? 'More' : 'Show less');
     sizeSide();
-    if (S.follow && S.pos && S.ready) requestAnimationFrame(function () { map.easeTo({ center: [S.pos.lon, S.pos.lat], duration: 250, offset: visibleOffset() }); });
   }
   function finishSheetDrag(cancelled) {
     if (!sheetDrag) return;
@@ -1024,6 +1078,25 @@
   }
   function head(title, closeLabel) {
     return '<div class="head"><h2>' + title + '</h2><button class="x" data-act="close" type="button">' + (closeLabel || tr('Close')) + '</button></div>';
+  }
+  /* Update a live panel while keeping the existing buttons and scroll containers. */
+  function patchSheetChildren(parent, next, key, keep) {
+    Array.from(next.childNodes).forEach(function (want, i) {
+      var old = parent.childNodes[i];
+      if (!old || key(old) !== key(want)) {
+        var match = old && old.nextSibling, wanted = key(want);
+        while (match && key(match) !== wanted) match = match.nextSibling;
+        if (!match) { parent.insertBefore(want.cloneNode(true), old || null); return; }
+        parent.insertBefore(match, old);
+        old = match;
+      }
+      if (old.isEqualNode(want) || (keep && keep(old))) return;
+      if (old.nodeType !== 1) { old.nodeValue = want.nodeValue; return; }
+      Array.from(old.attributes).forEach(function (a) { if (!want.hasAttribute(a.name)) old.removeAttribute(a.name); });
+      Array.from(want.attributes).forEach(function (a) { if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value); });
+      patchSheetChildren(old, want, key, keep);
+    });
+    while (parent.childNodes.length > next.childNodes.length) parent.lastChild.remove();
   }
   /* Show the current tab's own content. */
   function showIdle() {
@@ -1141,17 +1214,36 @@
   }
 
   /* ---- lift board: every lift and whether it is running */
+  var LIFT_BADGES = { open: 'Running', wait: 'Standby', night: 'Closed for the day', unknown: 'No status', off: 'Not running', closed: 'Closed' };
+  function liftBoardCopy(lift, i) {
+    var st = lift._state || { code: 'unknown', text: '' }, warn = !!topWarning(i);
+    var scheduled = st.code === 'open' || st.code === 'night' || st.code === 'wait';
+    var detail = scheduled ? st.text : st.note || st.text || tr('Check the lift boards');
+    if (warn && lift._state && st.code !== 'off') detail += ' · ' + tr('no easy way down from the top');
+    var tone = st.code === 'open' ? ' is-open' : st.code === 'closed' || st.code === 'off' ? ' is-closed' : '';
+    return { warn: warn, detail: detail, cls: 'k-chip' + tone, badge: tr(LIFT_BADGES[st.code] || 'Closed') };
+  }
+  function updateLiftBoard() {
+    var body = $('sheet-body');
+    body.querySelector('#lift-board-status').textContent = liveLine();
+    body.querySelectorAll('[data-liftinfo]').forEach(function (button) {
+      var i = Number(button.getAttribute('data-liftinfo'));
+      var copy = liftBoardCopy(S.data.lifts[i], i), detail = button.querySelector('.t > span'), badge = button.querySelector('.k-chip');
+      button.classList.toggle('bad', copy.warn);
+      if (detail.textContent !== copy.detail) detail.textContent = copy.detail;
+      if (badge.textContent !== copy.badge) badge.textContent = copy.badge;
+      if (badge.className !== copy.cls) badge.className = copy.cls;
+    });
+  }
   function showLifts() {
     var d = S.data, order = ['Grand Hirafu', 'Hanazono', 'Niseko Village', 'Annupuri'], html = head(trAs('Lifts (lift status board)', 'Lifts'));
-    html += '<p class="sub">' + liveLine() + '</p>';
+    html += '<p class="sub" id="lift-board-status">' + liveLine() + '</p>';
     order.forEach(function (res) {
       var rows = '';
       d.lifts.forEach(function (l, i) {
         if (l.resort !== res) return;
-        var st = l._state || { code: 'unknown', text: '' }, tw = topWarning(i);
-        var chip = st.code === 'open' ? '<i class="k-chip is-open">' + tr('Running') + '</i>' : st.code === 'wait' ? '<i class="k-chip">' + tr('Standby') + '</i>' : st.code === 'night' ? '<i class="k-chip">' + tr('Closed for the day') + '</i>' : st.code === 'unknown' ? '<i class="k-chip">' + tr('No status') + '</i>' : '<i class="k-chip is-closed">' + (st.code === 'off' ? tr('Not running') : tr('Closed')) + '</i>';
-        var sub = (st.code === 'open' || st.code === 'night' || st.code === 'wait' ? st.text : st.note || st.text || tr('Check the lift boards')) + (tw && l._state && st.code !== 'off' ? ' · ' + tr('no easy way down from the top') : '');
-        rows += '<button type="button" class="row' + (tw ? ' bad' : '') + '" data-liftinfo="' + i + '"><span class="k-row-icon">' + icon(l.type === 'gondola' || l.type === 'mixed_lift' ? 'gondola' : 'chairlift', 22) + '</span><span class="t"><b>' + esc(l.name) + '</b><span>' + esc(sub) + '</span></span><span class="m">' + chip + '</span></button>';
+        var copy = liftBoardCopy(l, i);
+        rows += '<button type="button" class="row' + (copy.warn ? ' bad' : '') + '" data-liftinfo="' + i + '"><span class="k-row-icon">' + icon(l.type === 'gondola' || l.type === 'mixed_lift' ? 'gondola' : 'chairlift', 22) + '</span><span class="t"><b>' + esc(l.name) + '</b><span>' + esc(copy.detail) + '</span></span><span class="m"><i class="' + copy.cls + '">' + esc(copy.badge) + '</i></span></button>';
       });
       html += '<h3>' + resName(res) + '</h3><div class="rows">' + rows + '</div>';
     });
@@ -1212,10 +1304,11 @@
     sheet: {
       show: function (html, o) { o = o || {}; return sheet((o.title ? head(esc(o.title), o.closeLabel) : '') + html, o.id || 'feature'); },
       close: function () { back(); },
-      rerender: function () { rerender(); }
+      rerender: function () { rerender(); },
+      patchChildren: patchSheetChildren
     },
     tab: function (id) { setTab(id); },
-    setBadge: function (id, on) { tabs.forEach(function (t) { if (t.id === id) t.badge = !!on; }); drawTabs(); },
+    setBadge: setBadge,
     fmt: {
       metres: metres,
       km: function (m) { return tr('{n} km', { n: (m / 1000).toFixed(m < 10000 ? 1 : 0) }); },
@@ -1230,7 +1323,7 @@
       setData: function (id, geojson) { var src = map.getSource(id); if (src) src.setData(geojson || EMPTY); },
       addLayer: function (layer, beforeId) { if (!map.getLayer(layer.id)) map.addLayer(layer, beforeId && map.getLayer(beforeId) ? beforeId : undefined); },
       removeLayer: function (id) { if (map.getLayer(id)) map.removeLayer(id); },
-      flyTo: function (o) { setFollow(false); map.easeTo({ center: [o.lon, o.lat], zoom: o.zoom || Math.max(map.getZoom(), 15), duration: 700 }); },
+      flyTo: function (o) { setFollow(false); map.easeTo({ center: [o.lon, o.lat], zoom: o.zoom || Math.max(map.getZoom(), 15), duration: 700, offset: visibleOffset() }); },
       fit: function (coords, pad) {
         if (!coords || !coords.length) return;
         var b = new maplibregl.LngLatBounds(coords[0], coords[0]);
@@ -1553,7 +1646,7 @@
     }).join('') + '</div>';
   }
   function toggle(act, on, title, sub) {
-    return '<button class="toggle' + (on ? ' on' : '') + '" data-act="' + act + '" type="button"><span class="t">' + title + '<span>' + sub + '</span></span><span class="k"></span></button>';
+    return '<button class="toggle' + (on ? ' on' : '') + '" data-act="' + act + '" type="button" role="switch" aria-checked="' + !!on + '"><span class="t">' + title + '<span>' + sub + '</span></span><span class="k"></span></button>';
   }
   function showSettings() {
     var nClosed = Object.keys(S.closed.lifts).length + Object.keys(S.closed.runs).length;
@@ -1693,7 +1786,7 @@
       case 't-stay': S.showStay = !S.showStay; store.set('showStay', S.showStay); applyPlaces(); showLook(); break;
       case 't-shop': S.showShop = !S.showShop; store.set('showShop', S.showShop); applyPlaces(); showLook(); break;
       case 't-steep': S.steep = !S.steep; show('slope', S.steep); showLook(); emit('look', S.look); break;
-      case 't-keepon': setKeepOn(!S.keepOn); setTimeout(showSettings, 250); break;
+      case 't-keepon': setKeepOn(!S.keepOn); break;
       case 't-tilt': S.tilt = !S.tilt; store.set('tilt2', S.tilt); applyTilt(); showLook(); break;
       case 'reload': location.reload(); break;
     }

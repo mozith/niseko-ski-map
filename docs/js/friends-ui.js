@@ -102,25 +102,12 @@
     if (!b) return;
     var next = document.createElement('div');
     next.innerHTML = g ? groupHtml() : setupHtml();
-    patchGroup(b, next);
-    if (b && top) b.scrollTop = top;
+    Ski.sheet.patchChildren(b, next, groupKey, function (node) { return node.id === 'fr-linkbox'; });
+    if (top) b.scrollTop = top;
   }
-  function patchGroup(el, next) {
-    function key(n) { return n.nodeType === 1 ? n.tagName + ':' + (n.id || n.getAttribute('data-fr-person') || n.getAttribute('data-fr') || n.getAttribute('data-fr-part') || '') : String(n.nodeType); }
-    Array.from(next.childNodes).forEach(function (want, i) {
-      var old = el.childNodes[i];
-      if (!old || key(old) !== key(want)) {
-        var match = Array.from(el.childNodes).slice(i + 1).filter(function (n) { return key(n) === key(want); })[0];
-        if (match) { el.insertBefore(match, old || null); old = match; }
-        else { el.insertBefore(want.cloneNode(true), old || null); return; }
-      }
-      if (old.isEqualNode(want) || old.id === 'fr-linkbox') return;
-      if (old.nodeType !== 1) { old.nodeValue = want.nodeValue; return; }
-      Array.from(old.attributes).forEach(function (a) { if (!want.hasAttribute(a.name)) old.removeAttribute(a.name); });
-      Array.from(want.attributes).forEach(function (a) { if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value); });
-      patchGroup(old, want);
-    });
-    while (el.childNodes.length > next.childNodes.length) el.lastChild.remove();
+  function groupKey(n) {
+    return n.nodeType === 1 ? n.tagName + ':' + (n.id || n.getAttribute('data-fr-person') ||
+      n.getAttribute('data-fr') || n.getAttribute('data-fr-part') || '') : String(n.nodeType);
   }
   function setHtml(el, html) {
     if (el && el.__frHtml !== html) { el.innerHTML = html; el.__frHtml = html; }

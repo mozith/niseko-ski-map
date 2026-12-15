@@ -288,6 +288,10 @@
   }
 
   /* ---------------------------------------------------------------- draw */
+  function weatherKey(n) {
+    return n.nodeType === 1 ? n.tagName + ':' + (n.getAttribute('data-cx-part') || n.getAttribute('data-cx-resort') ||
+      n.getAttribute('data-cx') || (n.getAttribute('class') || '').split(' ')[0]) : String(n.nodeType);
+  }
   function draw() {
     var el = document.getElementById('cx');
     if (!el || Ski.state.view !== VIEW) return;
@@ -298,14 +302,17 @@
     else html += failHtml(failed[cur]);
     if (Ski.state.data) html += liftsHtml() + (W() ? factsHtml() : '');
     html += footHtml(r);
-    var strip = el.querySelector('.cx-hours'), left = strip ? strip.scrollLeft : 0;
-    el.innerHTML = html;
-    strip = el.querySelector('.cx-hours');
-    if (strip && left) strip.scrollLeft = left;
+    var next = document.createElement('div');
+    next.innerHTML = html;
+    Ski.sheet.patchChildren(el, next, weatherKey);
   }
   function drawLifts() {
     var part = document.querySelector('#cx [data-cx-part="lifts"]');
-    if (part && Ski.state.view === VIEW) part.outerHTML = liftsHtml();
+    if (part && Ski.state.view === VIEW) {
+      var next = document.createElement('div');
+      next.innerHTML = liftsHtml();
+      Ski.sheet.patchChildren(part, next.firstElementChild, weatherKey);
+    }
   }
 
   /* ---------------------------------------------------------------- load */
@@ -328,6 +335,8 @@
       done();
     }, function (e) {
       failed[resort] = (e && e.message) || t('Could not get the weather. Check your signal and try again.');
+      // A failed refresh must not leave a previous success looking current.
+      if (got[resort]) got[resort] = Object.assign({}, got[resort], { stale: true });
       done();
     });
   }
