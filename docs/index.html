@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Niseko Easy Way</title>
+<title data-i18n>Niseko Easy Way</title>
 <meta name="description" content="Unofficial Niseko United ski map: where you are, the easy way to the next lift, your ski day recorded, your family on the map.">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -14,82 +14,87 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-180.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=9">
-<link rel="stylesheet" href="css/kit.css?v=9">
-<link rel="stylesheet" href="css/conditions.css?v=9">
-<link rel="stylesheet" href="css/friends.css?v=9">
-<link rel="stylesheet" href="css/record.css?v=9">
-<link rel="stylesheet" href="css/logbook.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="css/kit.css?v=10">
+<link rel="stylesheet" href="css/conditions.css?v=10">
+<link rel="stylesheet" href="css/friends.css?v=10">
+<link rel="stylesheet" href="css/record.css?v=10">
+<link rel="stylesheet" href="css/logbook.css?v=10">
 </head>
 <body data-tab="map" data-view="idle">
-<div id="map" aria-label="Ski map"></div>
+<div id="map" aria-label="Ski map" data-i18n-label="Ski map"></div>
 
 <div id="top">
-  <button id="status" class="pill" type="button" aria-live="polite">Loading the map…</button>
+  <button id="status" class="pill" type="button" aria-live="polite" data-i18n>Loading the map…</button>
 </div>
 
 <div id="sideL">
-  <button id="btn-compass" class="round small" type="button" aria-label="Turn the map: uphill at the top, or north at the top">
+  <button id="btn-compass" class="round small" type="button" aria-label="Turn the map: uphill at the top, or north at the top" data-i18n-label="Turn the map: uphill at the top, or north at the top">
     <svg class="needle" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 3l3.2 9H8.8L12 3Z" fill="#e5343a"/><path d="M12 21l-3.2-9h6.4L12 21Z" fill="#9aa3b2"/></svg>
   </button>
-  <button id="gps" class="gps none" type="button" aria-label="GPS signal"><i></i><i></i><i></i><span>GPS</span></button>
+  <button id="gps" class="gps none" type="button" aria-label="GPS signal" data-i18n-label="GPS signal"><i></i><i></i><i></i><span>GPS</span></button>
 </div>
 
 <div id="side">
-  <button id="btn-locate" class="round" type="button" aria-label="Show where I am">
+  <button id="btn-locate" class="round" type="button" aria-label="Show where I am" data-i18n-label="Show where I am">
     <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="6.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
   <div class="stack extra">
-    <button id="btn-look" type="button" aria-label="Map look">
+    <button id="btn-look" type="button" aria-label="Map look" data-i18n-label="Map look">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4 3 9l9 5 9-5-9-5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m3 14 9 5 9-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
-    <button id="btn-view" type="button" aria-label="Switch between flat and 3D">3D</button>
+    <button id="btn-view" type="button" aria-label="Switch between flat and 3D" data-i18n-label="Switch between flat and 3D">3D</button>
   </div>
 </div>
 
 <div id="toast" hidden></div>
 
-<section id="sheet" aria-label="Panel">
-  <button id="sheet-grab" type="button" aria-label="Make the panel smaller or larger"><i></i></button>
+<section id="sheet" aria-label="Panel" data-i18n-label="Panel">
+  <button id="sheet-grab" type="button" aria-label="Make the panel smaller or larger" data-i18n-label="Make the panel smaller or larger"><i></i></button>
   <div id="sheet-body"></div>
 </section>
-<nav id="tabs" class="k-tabbar" aria-label="Sections"></nav>
+<nav id="tabs" class="k-tabbar" aria-label="Sections" data-i18n-label="Sections"></nav>
 
 <div id="welcome" class="modal">
   <div class="card">
-    <h1>Niseko Easy Way</h1>
-    <p class="lead">See where you are, find the easy way to the next lift, record your day, and spot your family on the map.</p>
+    <h1 data-i18n>Niseko Easy Way</h1>
+    <p class="lead" data-i18n>See where you are, find the easy way to the next lift, record your day, and spot your family on the map.</p>
     <div class="field">
-      <div class="label">Runs I'm happy on</div>
+      <div class="label" data-i18n>Runs I'm happy on</div>
       <div class="seg" id="w-level">
-        <button type="button" data-v="0"><i class="sw d0"></i>Green only</button>
-        <button type="button" data-v="1"><i class="sw d0"></i><i class="sw d1"></i>Green + red</button>
-        <button type="button" data-v="3">All</button>
+        <button type="button" data-v="0"><i class="sw d0"></i><span data-i18n>Green only</span></button>
+        <button type="button" data-v="1"><i class="sw d0"></i><i class="sw d1"></i><span data-i18n>Green + red</span></button>
+        <button type="button" data-v="3" data-i18n>All</button>
       </div>
     </div>
     <div class="field">
-      <div class="label">I'm on</div>
+      <div class="label" data-i18n>I'm on</div>
       <div class="seg" id="w-ride">
-        <button type="button" data-v="ski">Skis</button>
-        <button type="button" data-v="board">Snowboard</button>
+        <button type="button" data-v="ski" data-i18n>Skis</button>
+        <button type="button" data-v="board" data-i18n>Snowboard</button>
       </div>
     </div>
-    <button id="btn-start" class="big" type="button">Start and show where I am</button>
-    <button id="btn-browse" class="link" type="button">Just look at the map</button>
-    <p class="fine">Your location stays on this phone unless you switch on family sharing. This is not the official map: it can be wrong, and lifts or runs may be closed. Always follow the signs and ski patrol.</p>
+    <button id="btn-start" class="big" type="button" data-i18n>Start and show where I am</button>
+    <button id="btn-browse" class="link" type="button" data-i18n>Just look at the map</button>
+    <button id="btn-lang" class="link lang-link" type="button" lang="zh-Hans">中文</button>
+    <p class="fine" data-i18n>Your location stays on this phone unless you switch on family sharing. This is not the official map: it can be wrong, and lifts or runs may be closed. Always follow the signs and ski patrol.</p>
   </div>
 </div>
 
+<script src="js/i18n.js?v=10"></script>
+<script src="js/i18n/zh-core.js?v=10"></script>
+<script src="js/i18n/zh-features.js?v=10"></script>
+<script src="js/i18n/zh-record.js?v=10"></script>
 <script src="vendor/maplibre-gl.js"></script>
-<script src="js/icons.js?v=9"></script>
-<script src="route.js?v=9"></script>
-<script src="app.js?v=9"></script>
-<script src="js/conditions-core.js?v=9"></script>
-<script src="js/record-core.js?v=9"></script>
-<script src="js/friends-core.js?v=9"></script>
-<script src="js/conditions-ui.js?v=9"></script>
-<script src="js/logbook.js?v=9"></script>
-<script src="js/record-ui.js?v=9"></script>
-<script src="js/friends-ui.js?v=9"></script>
+<script src="js/icons.js?v=10"></script>
+<script src="route.js?v=10"></script>
+<script src="app.js?v=10"></script>
+<script src="js/conditions-core.js?v=10"></script>
+<script src="js/record-core.js?v=10"></script>
+<script src="js/friends-core.js?v=10"></script>
+<script src="js/conditions-ui.js?v=10"></script>
+<script src="js/logbook.js?v=10"></script>
+<script src="js/record-ui.js?v=10"></script>
+<script src="js/friends-ui.js?v=10"></script>
 </body>
 </html>

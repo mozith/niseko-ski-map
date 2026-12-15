@@ -19,6 +19,7 @@
 
   var F = window.SkiFriends;
   var esc = Ski.esc;
+  var t = Ski.t;   // every word a person reads goes through this (English is the key)
   var Q = new URLSearchParams(location.search);
   var TEST_SEND = Q.get('friendstest') === '1';
   var MOCK = Q.get('friendsmock');                 // null in real use
@@ -80,13 +81,17 @@
   function initial(name) { return esc((Array.from(String(name || '?').trim())[0] || '?').toUpperCase()); }
   function ago(ms) {
     var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-    if (s < 45) return 'just now';
+    if (s < 45) return t('just now');
     var m = Math.max(1, Math.round(s / 60));
-    if (m < 60) return m + ' min ago';
+    if (m < 60) return t('{n} min ago', { n: m });
     var h = Math.round(m / 60);
-    return h + (h === 1 ? ' hour ago' : ' hours ago');
+    return h === 1 ? t('1 hour ago') : t('{n} hours ago', { n: h });
   }
-  var WIND = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+  /* The screen reader's "120 m, to the north-east", one whole phrase per direction. */
+  var WIND = ['{dist}, to the north', '{dist}, to the north-east', '{dist}, to the east', '{dist}, to the south-east',
+    '{dist}, to the south', '{dist}, to the south-west', '{dist}, to the west', '{dist}, to the north-west'];
+  /* Two sentences side by side: a space in English, nothing in Chinese. */
+  function two(a, b) { return t('{first} {second}', { first: a, second: b }); }
   function onFriendsTab() { return Ski.state.tab === 'friends' && Ski.state.view === 'idle'; }
   /* Redraw the tab after news, keeping the scroll place (the core puts it back to the top). */
   function rerender() {
@@ -101,24 +106,25 @@
   }
 
   /* ---------------------------------------------------------------- what a person is doing */
+  /* The run's level as 0 green, 1 red, 2 black, 3 expert, or null. */
   function levelOf(p) {
-    if (p.status !== 'run' || !p.where || !Ski.state.data) return '';
+    if (p.status !== 'run' || !p.where || !Ski.state.data) return null;
     var loc = Ski.locate(p.lat, p.lon), diff = null;
     if (loc && loc.run && loc.run.name === p.where) diff = loc.run.diff;
     else {
       var runs = Ski.state.data.runs || [];
       for (var i = 0; i < runs.length; i++) if (runs[i].name === p.where) { diff = runs[i].diff; break; }
     }
-    var word = diff == null ? '' : Ski.fmt.level(diff);
-    return word ? word.toLowerCase() + ' run' : '';
+    return ON_LEVEL[diff] ? diff : null;
   }
+  var ON_LEVEL = ['On {name}, green run', 'On {name}, red run', 'On {name}, black run', 'On {name}, expert run'];
   function doing(p) {
     var w = p.where ? esc(p.where) : '';
-    if (p.stale) return w ? 'Last seen near ' + w : 'No news for a while';
-    if (p.status === 'run') { var lv = levelOf(p); return w ? 'On ' + w + (lv ? ', ' + lv : '') : 'Skiing'; }
-    if (p.status === 'lift') return w ? 'On the ' + w : 'On a lift';
-    if (p.status === 'paused') return 'Paused';
-    return w ? 'Stopped near ' + w : 'Stopped';
+    if (p.stale) return w ? t('Last seen near {name}', { name: w }) : t('No news for a while');
+    if (p.status === 'run') { var lv = levelOf(p); return w ? t(lv == null ? 'On {name}' : ON_LEVEL[lv], { name: w }) : t('Skiing'); }
+    if (p.status === 'lift') return w ? t('On the {lift}', { lift: w }) : t('On a lift');
+    if (p.status === 'paused') return t('Paused');
+    return w ? t('Stopped near {name}', { name: w }) : t('Stopped');
   }
   function dotOf(p) { return p.stale ? 'stale' : (p.status === 'run' || p.status === 'lift' || p.status === 'paused' ? p.status : 'idle'); }
   function subText(p) { return doing(p) + ' \u00b7 ' + ago(p.seen); }
@@ -128,9 +134,9 @@
     var d = Ski.R.dist(here.lat, here.lon, p.lat, p.lon);
     var b = Ski.R.bearing(here.lat, here.lon, p.lat, p.lon);
     var turn = b - (Ski.map && Ski.map.getBearing ? Ski.map.getBearing() : 0);
-    var word = WIND[Math.round(b / 45) % 8];
-    return '<span aria-label="' + Ski.fmt.metres(d) + ', to the ' + word + '">' + Ski.fmt.metres(d) + '</span>' +
-      '<small class="fr-dir"><span style="transform:rotate(' + Math.round(turn) + 'deg)">' + Ski.icon('arrow-up', 15) + '</span>away</small>';
+    var dist = Ski.fmt.metres(d);
+    return '<span aria-label="' + esc(t(WIND[Math.round(b / 45) % 8], { dist: dist })) + '">' + dist + '</span>' +
+      '<small class="fr-dir"><span style="transform:rotate(' + Math.round(turn) + 'deg)">' + Ski.icon('arrow-up', 15) + '</span>' + t('away') + '</small>';
   }
 
   /* ---------------------------------------------------------------- my own updates */
@@ -178,7 +184,7 @@
       var m = mockRelay(tidy, MOCK); o.fetch = m.fetch; o.EventSource = m.EventSource;
     }
     var made;
-    try { made = F.create(o); } catch (e) { Ski.toast(e.message || 'This phone cannot join a family group.'); return false; }
+    try { made = F.create(o); } catch (e) { Ski.toast(e.message || t('This phone cannot join a family group.')); return false; }
     var old = g;
     g = made; code = tidy; people = []; st = g.state();
     if (old) old.stop();
@@ -209,12 +215,12 @@
     sharing = on;
     save();
     if (on) {
-      if (Ski.pos) { send(Ski.pos); Ski.toast('Sharing is on. Your family can see where you are.'); }
-      else { Ski.startGPS(); Ski.toast('Sharing is on. Finding you first\u2026'); }
+      if (Ski.pos) { send(Ski.pos); Ski.toast(t('Sharing is on. Your family can see where you are.')); }
+      else { Ski.startGPS(); Ski.toast(t('Sharing is on. Finding you first\u2026')); }
     } else {
       heldPretend = false;
       g.update(null);
-      Ski.toast('Sharing is off. Nobody sees you now. You can still see your family.');
+      Ski.toast(t('Sharing is off. Nobody sees you now. You can still see your family.'));
     }
     rerender();
   }
@@ -277,53 +283,53 @@
     el.innerHTML = g ? groupHtml() : setupHtml();
   }
 
-  var PRIVACY = 'Only people with your family code can see you. Positions are scrambled before they leave the phone.';
+  function privacy() { return t('Only people with your family code can see you. Positions are scrambled before they leave the phone.'); }
 
   function setupHtml() {
     return '<div class="k-empty fr-intro"><span class="k-empty-icon">' + Ski.icon('friends', 38) + '</span>' +
-      '<b>See your family on the map</b>' +
-      '<p>Everyone in your family group shows on this map, with what they are doing. Your place is only shared when you switch it on.</p></div>' +
+      '<b>' + t('See your family on the map') + '</b>' +
+      '<p>' + t('Everyone in your family group shows on this map, with what they are doing. Your place is only shared when you switch it on.') + '</p></div>' +
       '<div class="k-stack">' +
-      '<button type="button" class="k-btn is-primary is-large is-block" data-fr="start">' + Ski.icon('plus', 22) + 'Start a family group</button>' +
-      '<button type="button" class="k-btn is-tint is-large is-block" data-fr="join">' + Ski.icon('link', 22) + 'Join with a code</button>' +
+      '<button type="button" class="k-btn is-primary is-large is-block" data-fr="start">' + Ski.icon('plus', 22) + t('Start a family group') + '</button>' +
+      '<button type="button" class="k-btn is-tint is-large is-block" data-fr="join">' + Ski.icon('link', 22) + t('Join with a code') + '</button>' +
       '</div>' +
-      '<p class="k-fine">' + PRIVACY + '</p>';
+      '<p class="k-fine">' + privacy() + '</p>';
   }
 
   function mySub() {
-    if (!sharing) return 'Not sharing. Nobody sees you.';
-    if (heldPretend) return 'Sharing is on, but a practice spot is not sent';
-    if (!Ski.pos) return 'Sharing is on. Waiting for your location';
-    if (st && st.lastSentAt) return 'Sharing \u00b7 last sent ' + ago(st.lastSentAt);
-    if (st && st.error) return 'Sharing \u00b7 not sent yet';
-    return 'Sharing \u00b7 sending\u2026';
+    if (!sharing) return t('Not sharing. Nobody sees you.');
+    if (heldPretend) return t('Sharing is on, but a practice spot is not sent');
+    if (!Ski.pos) return t('Sharing is on. Waiting for your location');
+    if (st && st.lastSentAt) return t('Sharing \u00b7 last sent {ago}', { ago: ago(st.lastSentAt) });
+    if (st && st.error) return t('Sharing \u00b7 not sent yet');
+    return t('Sharing \u00b7 sending\u2026');
   }
 
   function noticesHtml() {
     var out = '', err = st && st.error, T = F.TEXT;
     if (err) {
       var bad = err === T.relayDay || err === T.ownDay;
-      var more = err === T.noSignal ? (people.length ? ' The places below are the last ones we heard.' : '') :
-        err === T.relayDay ? ' Switching between Wi-Fi and mobile data may help.' : '';
-      out += '<p class="verdict ' + (bad ? 'bad' : 'note') + '">' + esc(err) + more + '</p>';
+      var more = err === T.noSignal ? (people.length ? t('The places below are the last ones we heard.') : '') :
+        err === T.relayDay ? t('Switching between Wi-Fi and mobile data may help.') : '';
+      out += '<p class="verdict ' + (bad ? 'bad' : 'note') + '">' + (more ? two(esc(err), more) : esc(err)) + '</p>';
     } else if (st && !st.connected) {
-      out += '<p class="verdict note">Connecting to your family\u2026</p>';
+      out += '<p class="verdict note">' + t('Connecting to your family\u2026') + '</p>';
     }
-    if (sharing && heldPretend) out += '<p class="verdict note">You are on a practice spot, so your place is not shared.</p>';
+    if (sharing && heldPretend) out += '<p class="verdict note">' + t('You are on a practice spot, so your place is not shared.') + '</p>';
     if (sharing && !Ski.pos) {
-      out += '<div class="verdict note fr-need">Waiting for your location before sharing.' +
-        '<button type="button" class="k-btn is-small is-tint" data-fr="gps">Show where I am</button></div>';
+      out += '<div class="verdict note fr-need">' + t('Waiting for your location before sharing.') +
+        '<button type="button" class="k-btn is-small is-tint" data-fr="gps">' + t('Show where I am') + '</button></div>';
     }
     return out;
   }
 
   function shareSwitchHtml() {
     var line = sharing
-      ? (NATIVE ? 'Your family sees where you are. It updates every few minutes, not live.'
-                : 'Your family sees where you are. It updates every few minutes, not live, and only while this map is open.')
-      : 'When on, your family sees where you are, updated every few minutes while this map is open.';
+      ? (NATIVE ? t('Your family sees where you are. It updates every few minutes, not live.')
+                : t('Your family sees where you are. It updates every few minutes, not live, and only while this map is open.'))
+      : t('When on, your family sees where you are, updated every few minutes while this map is open.');
     return '<button type="button" class="fr-share" role="switch" aria-checked="' + sharing + '" data-fr="share">' +
-      '<span class="fr-share-t">Share my location<small>' + line + '</small></span><span class="k-switch"></span></button>';
+      '<span class="fr-share-t">' + t('Share my location') + '<small>' + line + '</small></span><span class="k-switch"></span></button>';
   }
 
   function personRow(p) {
@@ -336,99 +342,99 @@
 
   function groupHtml() {
     var html = noticesHtml() + shareSwitchHtml();
-    html += '<h3 class="k-h">Your family</h3><div class="k-list">' +
+    html += '<h3 class="k-h">' + t('Your family') + '</h3><div class="k-list">' +
       '<button type="button" class="k-item" data-fr="me">' + avatar(me.name || 'Me', me.color, myId, sharing ? 'idle' : null) +
-      '<span class="k-item-body"><span class="k-item-title">You' + (me.name ? ' (' + esc(me.name) + ')' : '') + '</span>' +
+      '<span class="k-item-body"><span class="k-item-title">' + (me.name ? t('You ({name})', { name: esc(me.name) }) : t('You')) + '</span>' +
       '<span class="k-item-sub" data-fr-sub="me">' + mySub() + '</span></span>' +
       '<span class="k-item-go">' + Ski.icon('edit', 18) + '</span></button>' +
       people.map(personRow).join('') + '</div>';
     if (!people.length && st && st.error === F.TEXT.noSignal) {
-      html += '<p class="k-fine">Your family shows here once there is signal.</p>';
+      html += '<p class="k-fine">' + t('Your family shows here once there is signal.') + '</p>';
     } else if (!people.length) {
-      html += '<p class="k-fine">Nobody else here yet. Share the code below so your family can join. If they have joined, check the code matches.</p>';
+      html += '<p class="k-fine">' + t('Nobody else here yet. Share the code below so your family can join. If they have joined, check the code matches.') + '</p>';
     } else if (!sharing) {
-      html += '<p class="k-fine">You can see them while sharing is off. Tap a name to find them on the map.</p>';
+      html += '<p class="k-fine">' + t('You can see them while sharing is off. Tap a name to find them on the map.') + '</p>';
     } else {
-      html += '<p class="k-fine">Tap a name to find them on the map. Faded means no news for over 10 minutes.</p>';
+      html += '<p class="k-fine">' + t('Tap a name to find them on the map. Faded means no news for over 10 minutes.') + '</p>';
     }
-    html += '<h3 class="k-h">Invite your family</h3>' + inviteHtml(!people.length) +
-      '<h3 class="k-h">Group</h3><div class="k-list">' +
-      '<button type="button" class="k-item" data-fr="me"><span class="k-item-lead">' + Ski.icon('edit', 20) + '</span><span class="k-item-body"><span class="k-item-title">Change my name or colour</span></span></button>' +
-      (sharing ? '<button type="button" class="k-item" data-fr="share"><span class="k-item-lead">' + Ski.icon('close', 20) + '</span><span class="k-item-body"><span class="k-item-title">Stop sharing my location</span></span></button>' : '') +
-      '<button type="button" class="k-item" data-fr="leave"><span class="k-item-lead fr-red">' + Ski.icon('close', 20) + '</span><span class="k-item-body"><span class="k-item-title">Leave the family group</span><span class="k-item-sub">Tells the others you left</span></span></button>' +
-      '</div><p class="k-fine">' + PRIVACY + '</p>';
+    html += '<h3 class="k-h">' + t('Invite your family') + '</h3>' + inviteHtml(!people.length) +
+      '<h3 class="k-h">' + t('Group') + '</h3><div class="k-list">' +
+      '<button type="button" class="k-item" data-fr="me"><span class="k-item-lead">' + Ski.icon('edit', 20) + '</span><span class="k-item-body"><span class="k-item-title">' + t('Change my name or colour') + '</span></span></button>' +
+      (sharing ? '<button type="button" class="k-item" data-fr="share"><span class="k-item-lead">' + Ski.icon('close', 20) + '</span><span class="k-item-body"><span class="k-item-title">' + t('Stop sharing my location') + '</span></span></button>' : '') +
+      '<button type="button" class="k-item" data-fr="leave"><span class="k-item-lead fr-red">' + Ski.icon('close', 20) + '</span><span class="k-item-body"><span class="k-item-title">' + t('Leave the family group') + '</span><span class="k-item-sub">' + t('Tells the others you left') + '</span></span></button>' +
+      '</div><p class="k-fine">' + privacy() + '</p>';
     return html;
   }
 
   function inviteHtml(big) {
     var canShare = typeof navigator.share === 'function';
     return '<div class="k-card is-tint fr-invite' + (big ? ' is-big' : '') + '">' +
-      '<span class="fr-code-label">Family code</span>' +
-      '<div class="fr-code" aria-label="Family code ' + esc(code.split('-').join(' ')) + '">' + esc(code) + '</div>' +
-      '<p class="fr-invite-note">Read it out, or send the invite link in your family chat.</p>' +
+      '<span class="fr-code-label">' + t('Family code') + '</span>' +
+      '<div class="fr-code" aria-label="' + esc(t('Family code {code}', { code: code.split('-').join(' ') })) + '">' + esc(code) + '</div>' +
+      '<p class="fr-invite-note">' + t('Read it out, or send the invite link in your family chat.') + '</p>' +
       '<div class="k-btns">' +
-      '<button type="button" class="k-btn is-tint" data-fr="copy">' + Ski.icon('link', 20) + 'Copy invite link</button>' +
-      (canShare ? '<button type="button" class="k-btn is-tint" data-fr="sharesheet">' + Ski.icon('share', 20) + 'Share</button>' : '') +
-      '</div><input class="fr-input fr-linkbox" id="fr-linkbox" readonly hidden aria-label="Invite link"></div>';
+      '<button type="button" class="k-btn is-tint" data-fr="copy">' + Ski.icon('link', 20) + t('Copy invite link') + '</button>' +
+      (canShare ? '<button type="button" class="k-btn is-tint" data-fr="sharesheet">' + Ski.icon('share', 20) + t('Share') + '</button>' : '') +
+      '</div><input class="fr-input fr-linkbox" id="fr-linkbox" readonly hidden aria-label="' + esc(t('Invite link')) + '"></div>';
   }
 
   /* ---------------------------------------------------------------- panels: start, join, me, leave */
   function colorsHtml(picked) {
-    return '<div class="fr-colors" role="radiogroup" aria-label="Your colour">' + COLORS.map(function (c, i) {
-      return '<button type="button" class="fr-color" role="radio" aria-checked="' + (c[0] === picked) + '" aria-label="' + c[1] + '" data-fr-color="' + c[0] + '">' +
+    return '<div class="fr-colors" role="radiogroup" aria-label="' + esc(t('Your colour')) + '">' + COLORS.map(function (c, i) {
+      return '<button type="button" class="fr-color" role="radio" aria-checked="' + (c[0] === picked) + '" aria-label="' + esc(t(c[1])) + '" data-fr-color="' + c[0] + '">' +
         '<span class="k-avatar is-' + (i + 1) + '">' + initial(me.name || '?') + '</span></button>';
     }).join('') + '</div>';
   }
   function nameField() {
-    return '<div class="field"><label class="label" for="fr-name">Your first name</label>' +
-      '<input class="fr-input" id="fr-name" maxlength="20" autocomplete="off" autocapitalize="words" enterkeyhint="done" value="' + esc(me.name) + '" placeholder="For example Sam"></div>';
+    return '<div class="field"><label class="label" for="fr-name">' + t('Your first name') + '</label>' +
+      '<input class="fr-input" id="fr-name" maxlength="20" autocomplete="off" autocapitalize="words" enterkeyhint="done" value="' + esc(me.name) + '" placeholder="' + esc(t('For example Sam')) + '"></div>';
   }
   function pickedColor() { return me.color || COLORS[hash(myId) % COLORS.length][0]; }
 
   function showStart() {
     var body = Ski.sheet.show(
-      '<p class="sub">You get a family code. Share it with your family so they can join.</p>' +
+      '<p class="sub">' + t('You get a family code. Share it with your family so they can join.') + '</p>' +
       '<form data-fr-form="make" novalidate>' + nameField() +
-      '<div class="field"><div class="label">Your colour</div>' + colorsHtml(pickedColor()) + '</div>' +
+      '<div class="field"><div class="label">' + t('Your colour') + '</div>' + colorsHtml(pickedColor()) + '</div>' +
       '<p class="fr-err" id="fr-err" role="alert"></p>' +
-      '<button type="submit" class="k-btn is-primary is-large is-block">Make the group</button></form>' +
-      '<p class="k-fine">' + PRIVACY + '</p>', { id: VIEW + '-start', title: 'Start a family group', closeLabel: 'Back' });
+      '<button type="submit" class="k-btn is-primary is-large is-block">' + t('Make the group') + '</button></form>' +
+      '<p class="k-fine">' + privacy() + '</p>', { id: VIEW + '-start', title: t('Start a family group'), closeLabel: t('Back') });
     bind(body);
   }
 
   function showJoin(preset) {
     var body = Ski.sheet.show(
-      (g ? '<p class="verdict note">You are in a family group now. Joining another one leaves it.</p>' : '') +
+      (g ? '<p class="verdict note">' + t('You are in a family group now. Joining another one leaves it.') + '</p>' : '') +
       '<form data-fr-form="join" novalidate>' +
       (preset
-        ? '<div class="k-card is-tint fr-invite"><span class="fr-code-label">You were invited with this code</span><div class="fr-code">' + esc(preset) + '</div>' +
+        ? '<div class="k-card is-tint fr-invite"><span class="fr-code-label">' + t('You were invited with this code') + '</span><div class="fr-code">' + esc(preset) + '</div>' +
           '<input type="hidden" id="fr-code" value="' + esc(preset) + '"></div>' +
-          '<button type="button" class="k-btn is-quiet is-small" data-fr="join-type">Type a different code</button>'
-        : '<div class="field"><label class="label" for="fr-code">Family code</label>' +
+          '<button type="button" class="k-btn is-quiet is-small" data-fr="join-type">' + t('Type a different code') + '</button>'
+        : '<div class="field"><label class="label" for="fr-code">' + t('Family code') + '</label>' +
           '<input class="fr-input fr-code-in" id="fr-code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next" placeholder="PINE-FOX-LAKE-48213">' +
-          '<p class="k-fine" id="fr-code-hint">Three words and five numbers. Small letters, spaces and dashes are fine.</p></div>') +
+          '<p class="k-fine" id="fr-code-hint">' + t('Three words and five numbers. Small letters, spaces and dashes are fine.') + '</p></div>') +
       nameField() +
-      (preset ? '' : '<div class="field"><div class="label">Your colour</div>' + colorsHtml(pickedColor()) + '</div>') +
+      (preset ? '' : '<div class="field"><div class="label">' + t('Your colour') + '</div>' + colorsHtml(pickedColor()) + '</div>') +
       '<p class="fr-err" id="fr-err" role="alert"></p>' +
-      '<button type="submit" class="k-btn is-primary is-large is-block">Join</button></form>' +
-      '<p class="k-fine">' + PRIVACY + '</p>', { id: VIEW + '-join', title: 'Join a family group', closeLabel: 'Back' });
+      '<button type="submit" class="k-btn is-primary is-large is-block">' + t('Join') + '</button></form>' +
+      '<p class="k-fine">' + privacy() + '</p>', { id: VIEW + '-join', title: t('Join a family group'), closeLabel: t('Back') });
     bind(body);
   }
 
   function showMe() {
     var body = Ski.sheet.show(
       '<form data-fr-form="me" novalidate>' + nameField() +
-      '<div class="field"><div class="label">Your colour</div>' + colorsHtml(pickedColor()) + '</div>' +
+      '<div class="field"><div class="label">' + t('Your colour') + '</div>' + colorsHtml(pickedColor()) + '</div>' +
       '<p class="fr-err" id="fr-err" role="alert"></p>' +
-      '<button type="submit" class="k-btn is-primary is-large is-block">Save</button></form>', { id: VIEW + '-me', title: 'Your name and colour', closeLabel: 'Back' });
+      '<button type="submit" class="k-btn is-primary is-large is-block">' + t('Save') + '</button></form>', { id: VIEW + '-me', title: t('Your name and colour'), closeLabel: t('Back') });
     bind(body);
   }
 
   function showLeave() {
     var body = Ski.sheet.show(
-      '<p class="sub">You stop sharing and stop seeing your family. The others see that you left. You can join again with the same code.</p>' +
-      '<div class="k-stack"><button type="button" class="k-btn is-danger is-primary is-large is-block" data-fr="leave-yes">Leave the group</button>' +
-      '<button type="button" class="k-btn is-large is-block" data-act="close">Stay in the group</button></div>', { id: VIEW + '-leave', title: 'Leave the family group?', closeLabel: 'Back' });
+      '<p class="sub">' + t('You stop sharing and stop seeing your family. The others see that you left. You can join again with the same code.') + '</p>' +
+      '<div class="k-stack"><button type="button" class="k-btn is-danger is-primary is-large is-block" data-fr="leave-yes">' + t('Leave the group') + '</button>' +
+      '<button type="button" class="k-btn is-large is-block" data-act="close">' + t('Stay in the group') + '</button></div>', { id: VIEW + '-leave', title: t('Leave the family group?'), closeLabel: t('Back') });
     bind(body);
   }
 
@@ -462,9 +468,9 @@
       case 'join-type': showJoin(null); break;
       case 'me': showMe(); break;
       case 'leave': showLeave(); break;
-      case 'leave-yes': leaveGroup(); Ski.sheet.close(); Ski.toast('You left the family group. The others are told.'); break;
+      case 'leave-yes': leaveGroup(); Ski.sheet.close(); Ski.toast(t('You left the family group. The others are told.')); break;
       case 'share': setSharing(!sharing); break;
-      case 'gps': Ski.startGPS(); Ski.toast('Finding you\u2026'); break;
+      case 'gps': Ski.startGPS(); Ski.toast(t('Finding you\u2026')); break;
       case 'copy': copyLink(); break;
       case 'sharesheet': shareLink(); break;
     }
@@ -479,7 +485,7 @@
     if (ev.target.id === 'fr-code') {
       var hint = document.getElementById('fr-code-hint'), raw = ev.target.value;
       if (!hint) return;
-      hint.textContent = F.valid(raw) ? 'Reads as: ' + F.normalise(raw) : 'Three words and five numbers. Small letters, spaces and dashes are fine.';
+      hint.textContent = F.valid(raw) ? t('Reads as: {code}', { code: F.normalise(raw) }) : t('Three words and five numbers. Small letters, spaces and dashes are fine.');
     }
   }
 
@@ -493,27 +499,27 @@
     var name = cleanName(nameIn ? nameIn.value : '');
     var color = colorToken(form.getAttribute('data-picked')) || pickedColor();
     function fail(t, focus) { if (err) err.textContent = t; if (focus) focus.focus(); }
-    if (!name) return fail('Type your first name, so your family knows it is you.', nameIn);
+    if (!name) return fail(t('Type your first name, so your family knows it is you.'), nameIn);
     if (kind === 'make') {
       var fresh;
-      try { fresh = F.newCode(); } catch (e) { return fail('This browser cannot make a family code. Try Safari or Chrome.'); }
+      try { fresh = F.newCode(); } catch (e) { return fail(t('This browser cannot make a family code. Try Safari or Chrome.')); }
       me.name = name; me.color = color;
-      if (joinGroup(fresh, { sharing: false })) { Ski.sheet.close(); Ski.toast('Your family group is ready. Share the code with your family.', 5000); }
+      if (joinGroup(fresh, { sharing: false })) { Ski.sheet.close(); Ski.toast(t('Your family group is ready. Share the code with your family.'), 5000); }
       return;
     }
     if (kind === 'join') {
       var codeIn = form.querySelector('#fr-code'), raw = codeIn ? codeIn.value : '';
-      if (!F.valid(raw)) return fail('That code is too short. It has three words and five numbers.', codeIn && codeIn.type !== 'hidden' ? codeIn : null);
+      if (!F.valid(raw)) return fail(t('That code is too short. It has three words and five numbers.'), codeIn && codeIn.type !== 'hidden' ? codeIn : null);
       me.name = name; me.color = color;
       var tidy = F.normalise(raw);
-      if (tidy === code) { save(); Ski.sheet.close(); Ski.toast('You are already in this family group.'); return; }
-      if (joinGroup(tidy, { sharing: false })) { Ski.sheet.close(); Ski.toast('You joined. Switch on sharing when you want your family to see you.', 5000); }
+      if (tidy === code) { save(); Ski.sheet.close(); Ski.toast(t('You are already in this family group.')); return; }
+      if (joinGroup(tidy, { sharing: false })) { Ski.sheet.close(); Ski.toast(t('You joined. Switch on sharing when you want your family to see you.'), 5000); }
       return;
     }
     if (kind === 'me') {
       changeMe(name, color);
       Ski.sheet.close();
-      Ski.toast('Saved.');
+      Ski.toast(t('Saved.'));
     }
   }
 
@@ -522,20 +528,20 @@
   function copyLink() {
     if (!code) return;
     var url = link();
-    var done = function () { Ski.toast('Invite link copied. Paste it in your family chat.'); };
+    var done = function () { Ski.toast(t('Invite link copied. Paste it in your family chat.')); };
     var fallback = function () {
       var box = document.getElementById('fr-linkbox');
       if (!box) return;
       box.hidden = false; box.value = url; box.focus(); box.select();
       try { if (document.execCommand('copy')) { done(); return; } } catch (e) { /* not allowed */ }
-      Ski.toast('Press and hold the link to copy it.');
+      Ski.toast(t('Press and hold the link to copy it.'));
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, fallback);
     else fallback();
   }
   function shareLink() {
     if (!code || typeof navigator.share !== 'function') return;
-    navigator.share({ title: 'Our family on the ski map', text: 'Join our family group on the ski map. The code is ' + code + '.', url: link() })
+    navigator.share({ title: t('Our family on the ski map'), text: t('Join our family group on the ski map. The code is {code}.', { code: code }), url: link() })
       .catch(function () { /* closed without sharing */ });
   }
 
@@ -544,7 +550,7 @@
     var inv = F.readInvite(location.hash);
     if (!inv) return;
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* old browser: harmless */ }
-    if (inv === code) { Ski.tab('friends'); Ski.toast('You are already in this family group.'); return; }
+    if (inv === code) { Ski.tab('friends'); Ski.toast(t('You are already in this family group.')); return; }
     Ski.tab('friends');
     showJoin(inv);
   }
@@ -552,11 +558,11 @@
   /* ---------------------------------------------------------------- start up */
   Ski.feature({
     id: 'friends',
-    tab: { id: 'friends', label: 'Friends', icon: 'friends', order: 40, render: render },
+    tab: { id: 'friends', label: t('Friends'), icon: 'friends', order: 40, render: render },
     init: function () {
       if (saved.code && F.valid(saved.code)) {
         joinGroup(saved.code, { sharing: !!saved.sharing });
-        if (saved.sharing) Ski.toast('Family sharing is back on. You can switch it off in Friends.', 7000);
+        if (saved.sharing) Ski.toast(t('Family sharing is back on. You can switch it off in Friends.'), 7000);
       }
       takeInvite();
       drawMarkers();

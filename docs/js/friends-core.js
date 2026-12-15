@@ -8,6 +8,9 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  /* Words a person reads go through T: Chinese in the app when it is switched on, the same English in Node. */
+  var T = (typeof SkiI18n !== 'undefined' && SkiI18n.t) ? function (e, v) { return SkiI18n.t(e, v); } : function (e, v) { return v ? e.replace(/\{(\w+)\}/g, function (m, k) { return v[k] === undefined ? m : String(v[k]); }) : e; };
+
   var G = typeof globalThis !== 'undefined' ? globalThis : {};
 
   /* ---- numbers that shape the sending plan (see the hand-over note for why) ---- */
@@ -37,11 +40,11 @@
   var STATUSES = { run: 1, lift: 1, idle: 1, paused: 1 };
 
   var TEXT = {
-    noSignal: 'No signal. Trying again soon.',
-    busy: 'The relay is busy. Slowing down.',
-    relayDay: 'The relay has had its fill from this connection today. Others see your last spot.',
-    ownDay: 'Today\'s sharing allowance is used up. Others see your last spot.',
-    refused: 'The relay did not take the message. Trying again later.'
+    noSignal: T('No signal. Trying again soon.'),
+    busy: T('The relay is busy. Slowing down.'),
+    relayDay: T('The relay has had its fill from this connection today. Others see your last spot.'),
+    ownDay: T('Today\'s sharing allowance is used up. Others see your last spot.'),
+    refused: T('The relay did not take the message. Trying again later.')
   };
 
   /* ---- family codes ---- */
@@ -81,7 +84,7 @@
 
   function cryptoOf(c) {
     c = c || G.crypto;
-    if (!c || !c.subtle || !c.getRandomValues) throw new Error('This browser cannot lock messages.');
+    if (!c || !c.subtle || !c.getRandomValues) throw new Error(T('This browser cannot lock messages.'));
     return c;
   }
 
@@ -192,7 +195,7 @@
   function derive(code, cr) {
     cr = cryptoOf(cr);
     var c = compact(code);
-    if (c.length < MIN_CODE) return Promise.reject(new Error('That family code is too short.'));
+    if (c.length < MIN_CODE) return Promise.reject(new Error(T('That family code is too short.')));
     return cr.subtle.importKey('raw', utf8(c), 'PBKDF2', false, ['deriveKey', 'deriveBits']).then(function (base) {
       return Promise.all([
         cr.subtle.deriveKey({ name: 'PBKDF2', salt: utf8(SALT_KEY), iterations: ROUNDS, hash: 'SHA-256' },
@@ -248,9 +251,9 @@
   /* ---- one group ---- */
   function create(opts) {
     opts = opts || {};
-    if (!valid(opts.code)) throw new Error('That family code is too short.');
+    if (!valid(opts.code)) throw new Error(T('That family code is too short.'));
     var meIn = opts.me || {};
-    if (meIn.id == null || meIn.id === '') throw new Error('Friends needs an id for this phone.');
+    if (meIn.id == null || meIn.id === '') throw new Error(T('Friends needs an id for this phone.'));
     var me = { id: cut(meIn.id, 40), name: cut(meIn.name || 'Me', 20), color: cut(meIn.color || '', 20) };
     var relay = String(opts.relay || 'https://ntfy.sh').replace(/\/+$/, '');
     var fetchFn = opts.fetch || (typeof G.fetch === 'function' ? G.fetch.bind(G) : null);
@@ -262,8 +265,8 @@
     var dayMs = (opts.dayHours || LIMITS.dayHours) * 3600000;
     var store = opts.storage;
     if (store === undefined) { try { store = G.localStorage || null; } catch (e) { store = null; } }
-    if (!fetchFn) throw new Error('Friends needs fetch.');
-    if (!ES) throw new Error('Friends needs EventSource.');
+    if (!fetchFn) throw new Error(T('Friends needs fetch.'));
+    if (!ES) throw new Error(T('Friends needs EventSource.'));
 
     var keys = null, running = false, timer = null;
     var listeners = { members: [], state: [] };

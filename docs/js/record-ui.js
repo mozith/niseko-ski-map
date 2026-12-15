@@ -36,6 +36,10 @@
 
   /* ------------------------------------------------------------ small helpers */
   var esc = Ski.esc;
+  /* every text a person reads goes through T (English is the key; js/i18n/zh-record.js has the Chinese) */
+  var T = Ski.t || (window.SkiI18n && SkiI18n.t) || function (e, v) { return v ? e.replace(/\{(\w+)\}/g, function (m, k) { return v[k] === undefined ? m : String(v[k]); }) : e; };
+  function isZh() { return !!(window.SkiI18n && SkiI18n.isZh && SkiI18n.isZh()); }
+  var LEVEL_EN = ['green', 'red', 'black', 'expert'];
   function icon(n, s, c) { return Ski.icon(n, s, c); }
   function int(n) { return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   function km(m) { var k = (m || 0) / 1000; return k < 10 ? k.toFixed(1) : String(Math.round(k)); }
@@ -43,17 +47,17 @@
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function durHtml(ms) {
     var m = Math.floor(Math.max(0, ms) / 60000);
-    if (m < 60) return m + '<small>min</small>';
-    return Math.floor(m / 60) + '<small>h</small> ' + pad(m % 60) + '<small>min</small>';
+    if (m < 60) return m + '<small>' + T('min') + '</small>';
+    return T('{h}<small>h</small> {m}<small>min</small>', { h: Math.floor(m / 60), m: pad(m % 60) });   // one key, so Chinese can word it to fit the tile
   }
   function clock(t) { return Ski.fmt.clock(t); }
   function levelCls(d) { return d === 0 ? 'is-green' : d === 1 ? 'is-red' : d === 2 || d === 3 ? 'is-black' : ''; }
-  function levelName(d) { return d === null || d === undefined ? '' : Ski.fmt.level(d); }
-  function rideWord(sport) { return sport === 'board' ? 'snowboard' : 'skis'; }
+  /* the level word on its own ('Green'), in the reader's language */
+  function levelName(d) { return d === null || d === undefined || !LEVEL_EN[d] ? '' : T(['Green', 'Red', 'Black', 'Expert'][d]); }
   function readJSON(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
   function writeJSON(k, v) {
     try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) {
-      if (!storeWarned) { storeWarned = true; Ski.toast('This phone is out of space for the page. Your day may not be kept if the page closes.', 6000); }
+      if (!storeWarned) { storeWarned = true; Ski.toast(T('This phone is out of space for the page. Your day may not be kept if the page closes.'), 6000); }
       return false;
     }
   }
@@ -282,7 +286,7 @@
 
   function start(atT) {
     if (rec) return;
-    if (!data() || !window.SkiRecord) { Ski.toast('The map is still loading. Try again in a moment.'); return; }
+    if (!data() || !window.SkiRecord) { Ski.toast(T('The map is still loading. Try again in a moment.')); return; }
     if (!TEST && (!Ski.pos || Ski.pos.source !== 'gps')) Ski.startGPS();
     begin(typeof atT === 'number' ? atT : Date.now(), Ski.state.ride === 'board' ? 'board' : 'ski');
     afterStart(false);
@@ -324,7 +328,7 @@
     var day;
     try { day = buildDay(endT); } catch (e) {
       if (window.console) console.error('record: could not pack the day', e);
-      Ski.toast('Something went wrong saving this day. It is kept on this phone.', 5000);
+      Ski.toast(T('Something went wrong saving this day. It is kept on this phone.'), 5000);
       return;
     }
     nativeOff();
@@ -370,7 +374,7 @@
       if (window.console) console.error('record: restore', e);
       writeJSON(BROKEN, saved);
       drop(KEY);
-      Ski.toast('That recording could not be opened. A copy is kept on this phone.', 5000);
+      Ski.toast(T('That recording could not be opened. A copy is kept on this phone.'), 5000);
       Ski.setBadge('record', false);
       Ski.sheet.rerender();
       return;
@@ -379,7 +383,7 @@
     lastSample = 0;
     if (!TEST && (!Ski.pos || Ski.pos.source !== 'gps')) Ski.startGPS();
     afterStart(true);
-    Ski.toast('Carrying on with today’s recording.');
+    Ski.toast(T('Carrying on with today’s recording.'));
   }
 
   function endOld() {
@@ -391,14 +395,14 @@
       // only the iPhone app has the positions: take them all, then end
       begin(saved.since, Ski.state.ride === 'board' ? 'board' : 'ski');
       nativeOn(true);
-      Ski.toast('Saving your day…');
+      Ski.toast(T('Saving your day…'));
       setTimeout(function () { if (rec) { rec.stop(lastT()); meta.wins[0][1] = lastT(); finish(lastT()); } }, 2500);
       return;
     }
     try { var r = restore(saved); rec = r.rec; meta = r.meta; } catch (e) {
       writeJSON(BROKEN, saved);
       drop(KEY);
-      Ski.toast('That recording could not be opened. A copy is kept on this phone.', 5000);
+      Ski.toast(T('That recording could not be opened. A copy is kept on this phone.'), 5000);
       Ski.setBadge('record', false);
       Ski.sheet.rerender();
       return;
@@ -407,7 +411,7 @@
     if (N && N.recording) {
       // the app may hold positions from after the last save: take them first
       nativeOn(true);
-      Ski.toast('Saving your day…');
+      Ski.toast(T('Saving your day…'));
       setTimeout(function () { endRestored(); }, 2500);
     } else endRestored();
   }
@@ -450,9 +454,13 @@
     if (!saved && N && N.recording && N.recordingSince && Date.now() - N.recordingSince < MAX_AGE) {
       saved = { nativeOnly: true, since: N.recordingSince };
     }
+    // switching language reloads the page: a day in progress just carries on, no question asked
+    var langSwitch = false;
+    try { langSwitch = sessionStorage.getItem('easyway.langSwitch') === '1'; if (langSwitch) sessionStorage.removeItem('easyway.langSwitch'); } catch (e) { /* no session storage */ }
     if (!saved) return;
     recovery = saved;
     Ski.setBadge('record', true);
+    if (langSwitch) { carryOn(); return; }
     showRecoveryModal();
     if (Ski.state.tab === 'record') Ski.sheet.rerender();
   }
@@ -479,45 +487,45 @@
 
   function idleHtml() {
     var board = Ski.state.ride === 'board', h = '';
-    h += '<div class="rec-intro"><h2 class="k-title">Record your day</h2>' +
-      '<p class="k-sub">Counts your runs, lifts, metres down and top speed, and draws your day on the map.</p></div>';
-    h += '<div class="k-record-wrap rec-start"><button type="button" class="k-record" data-rec="start" aria-label="Start recording"><span class="k-record-dot"></span></button>' +
-      '<span class="k-record-label"><b>Start</b></span></div>';
-    h += '<div class="rec-sport"><span class="k-chip">' + icon(board ? 'snowboard' : 'ski', 18) + 'On ' + (board ? 'a snowboard' : 'skis') + '</span>' +
-      '<button type="button" class="k-chip is-action" data-rec="sport">Change</button></div>';
-    h += '<p class="k-fine rec-note">Keep this page open while you ski. Your phone can sleep in pocket mode.</p>';
-    if (!native()) h += '<p class="k-fine rec-note">In a web browser, recording stops if you close this page or lock the phone.</p>';
+    h += '<div class="rec-intro"><h2 class="k-title">' + T('Record your day') + '</h2>' +
+      '<p class="k-sub">' + T('Counts your runs, lifts, metres down and top speed, and draws your day on the map.') + '</p></div>';
+    h += '<div class="k-record-wrap rec-start"><button type="button" class="k-record" data-rec="start" aria-label="' + T('Start recording') + '"><span class="k-record-dot"></span></button>' +
+      '<span class="k-record-label"><b>' + T('Start') + '</b></span></div>';
+    h += '<div class="rec-sport"><span class="k-chip">' + icon(board ? 'snowboard' : 'ski', 18) + (board ? T('On a snowboard') : T('On skis')) + '</span>' +
+      '<button type="button" class="k-chip is-action" data-rec="sport">' + T('Change') + '</button></div>';
+    h += '<p class="k-fine rec-note">' + T('Keep this page open while you ski. Your phone can sleep in pocket mode.') + '</p>';
+    if (!native()) h += '<p class="k-fine rec-note">' + T('In a web browser, recording stops if you close this page or lock the phone.') + '</p>';
     if (Ski.state.practice && !TEST) h += practiceNote();
     var L = logbook();
     if (L && typeof L.open === 'function') {
       h += '<div class="k-list rec-more"><button type="button" class="k-item" data-rec="days"><span class="k-item-lead">' + icon('logbook', 22) + '</span>' +
-        '<span class="k-item-body"><span class="k-item-title">Your days</span><span class="k-item-sub">Every day you recorded</span></span>' +
+        '<span class="k-item-body"><span class="k-item-title">' + T('Your days') + '</span><span class="k-item-sub">' + T('Every day you recorded') + '</span></span>' +
         '<span class="k-item-go">' + icon('chevron-right', 20) + '</span></button></div>';
     } else if (readJSON(LAST)) {
       var d = readJSON(LAST);
       h += '<div class="k-list rec-more"><button type="button" class="k-item" data-rec="last"><span class="k-item-lead">' + icon('logbook', 22) + '</span>' +
-        '<span class="k-item-body"><span class="k-item-title">Your last day</span><span class="k-item-sub">' + esc(dayLine(d)) + '</span></span>' +
+        '<span class="k-item-body"><span class="k-item-title">' + T('Your last day') + '</span><span class="k-item-sub">' + esc(dayLine(d)) + '</span></span>' +
         '<span class="k-item-go">' + icon('chevron-right', 20) + '</span></button></div>';
     }
     return h;
   }
 
   function practiceNote() {
-    return '<div class="verdict bad rec-verdict">Practice mode is on, so your real position is not used. ' +
-      '<button type="button" class="k-btn is-small is-danger" data-rec="settings">Turn it off</button></div>';
+    return '<div class="verdict bad rec-verdict">' + T('Practice mode is on, so your real position is not used.') + ' ' +
+      '<button type="button" class="k-btn is-small is-danger" data-rec="settings">' + T('Turn it off') + '</button></div>';
   }
 
   function recoveryHtml() {
     var r = recovery;
-    var h = '<div class="rec-intro"><h2 class="k-title">Today’s recording</h2></div><div class="k-card is-tint rec-recover">';
-    if (r.nativeOnly) h += '<p class="k-sub">The app was recording since <b>' + clock(r.since) + '</b> but this page lost its copy. The app still has your positions.</p>';
+    var h = '<div class="rec-intro"><h2 class="k-title">' + T('Today’s recording') + '</h2></div><div class="k-card is-tint rec-recover">';
+    if (r.nativeOnly) h += '<p class="k-sub">' + T('The app was recording since {time} but this page lost its copy. The app still has your positions.', { time: '<b>' + clock(r.since) + '</b>' }) + '</p>';
     else {
       var t = r.day.totals || {};
-      h += '<p class="k-sub">You started at <b>' + clock(r.day.startedAt) + '</b>. Last saved at ' + clock(r.savedAt) + ': ' +
-        (t.runs || 0) + ' run' + (t.runs === 1 ? '' : 's') + ', ' + int(t.vertical) + ' m down.</p>';
+      h += '<p class="k-sub">' + T(t.runs === 1 ? 'You started at {start}. Last saved at {saved}: 1 run, {vert} m down.' : 'You started at {start}. Last saved at {saved}: {n} runs, {vert} m down.',
+        { start: '<b>' + clock(r.day.startedAt) + '</b>', saved: clock(r.savedAt), n: t.runs || 0, vert: int(t.vertical) }) + '</p>';
     }
-    h += '<div class="k-stack"><button type="button" class="k-btn is-primary is-block" data-rec="carry">Carry on with today’s recording</button>' +
-      '<button type="button" class="k-btn is-block" data-rec="endold">End it</button></div></div>';
+    h += '<div class="k-stack"><button type="button" class="k-btn is-primary is-block" data-rec="carry">' + T('Carry on with today’s recording') + '</button>' +
+      '<button type="button" class="k-btn is-block" data-rec="endold">' + T('End it') + '</button></div></div>';
     return h;
   }
 
@@ -527,18 +535,18 @@
 
   function liveHtml(st) {
     var paused = st.status === 'paused', h = '';
-    h += '<div class="k-spread rec-top"><span class="k-live' + (paused ? ' is-paused' : '') + '">' + (paused ? 'Paused' : 'Recording') + '</span>' +
+    h += '<div class="k-spread rec-top"><span class="k-live' + (paused ? ' is-paused' : '') + '">' + (paused ? T('Paused') : T('Recording')) + '</span>' +
       '<span class="rec-since" data-f="since"></span></div>';
     h += '<div class="rec-now" data-f="now"></div>';
-    h += '<div class="k-stats rec-stats">' + stat('runs', 'Runs', 'run-down') + stat('vert', 'Down', 'vertical') + stat('dist', 'Distance', 'distance') +
-      stat('top', 'Top speed', 'speed') + stat('time', 'Time', 'clock') + stat('lifts', 'Lifts', 'chairlift') + '</div>';
+    h += '<div class="k-stats rec-stats">' + stat('runs', T('Runs'), 'run-down') + stat('vert', T('Down'), 'vertical') + stat('dist', T('Distance'), 'distance') +
+      stat('top', T('Top speed'), 'speed') + stat('time', T('Time'), 'clock') + stat('lifts', T('Lifts'), 'chairlift') + '</div>';
     h += '<div class="k-record-row rec-controls">' +
-      '<div class="k-record-wrap"><button type="button" class="rec-round" data-rec="' + (paused ? 'resume' : 'pause') + '" aria-label="' + (paused ? 'Carry on' : 'Pause') + '">' +
-        icon(paused ? 'play' : 'pause', 28) + '</button><span class="k-record-label">' + (paused ? 'Carry on' : 'Pause') + '</span></div>' +
-      '<div class="k-record-wrap"><button type="button" class="k-record is-recording' + (paused ? ' rec-calm' : '') + '" data-rec="stop" aria-label="Stop and end the day"><span class="k-record-dot"></span></button>' +
-        '<span class="k-record-label">Stop</span></div>' +
-      '<div class="k-record-wrap"><button type="button" class="rec-round" data-rec="pocket" aria-label="Pocket mode">' + icon('lock', 26) + '</button>' +
-        '<span class="k-record-label">Pocket</span></div>' +
+      '<div class="k-record-wrap"><button type="button" class="rec-round" data-rec="' + (paused ? 'resume' : 'pause') + '" aria-label="' + (paused ? T('Carry on') : T('Pause')) + '">' +
+        icon(paused ? 'play' : 'pause', 28) + '</button><span class="k-record-label">' + (paused ? T('Carry on') : T('Pause')) + '</span></div>' +
+      '<div class="k-record-wrap"><button type="button" class="k-record is-recording' + (paused ? ' rec-calm' : '') + '" data-rec="stop" aria-label="' + T('Stop and end the day') + '"><span class="k-record-dot"></span></button>' +
+        '<span class="k-record-label">' + T('Stop') + '</span></div>' +
+      '<div class="k-record-wrap"><button type="button" class="rec-round" data-rec="pocket" aria-label="' + T('Pocket mode') + '">' + icon('lock', 26) + '</button>' +
+        '<span class="k-record-label">' + T('Pocket') + '</span></div>' +
       '</div>';
     h += '<div class="rec-notes" data-f="notes"></div>';
     return h;
@@ -546,28 +554,29 @@
 
   function nowHtml(st) {
     var title, sub, lead, cls = '', trail = '';
-    var speed = kmh(st.speed) + ' km/h', height = st.alt !== null && st.alt !== undefined ? 'height ' + int(st.alt) + ' m' : '';
+    var speed = Ski.fmt.speed(st.speed), height = st.alt !== null && st.alt !== undefined ? T('height {n} m', { n: int(st.alt) }) : '';
     var waiting = !lastSample && Date.now() - meta.wins[meta.wins.length - 1][0] < 600000;
     if (st.status === 'paused') {
-      title = 'Taking a break'; sub = 'Nothing is counted until you carry on'; lead = icon('pause', 22); cls = 'is-paused';
+      title = T('Taking a break'); sub = T('Nothing is counted until you carry on'); lead = icon('pause', 22); cls = 'is-paused';
     } else if (Ski.state.practice && !TEST) {
-      title = 'Practice mode is on'; sub = 'Your real position is not used'; lead = icon('warning', 22); cls = 'is-warn';
-      trail = '<button type="button" class="k-btn is-small is-danger" data-rec="settings">Turn off</button>';
+      title = T('Practice mode is on'); sub = T('Your real position is not used'); lead = icon('warning', 22); cls = 'is-warn';
+      trail = '<button type="button" class="k-btn is-small is-danger" data-rec="settings">' + T('Turn off') + '</button>';
     } else if (Ski.state.gpsFail === 1 || Ski.state.gpsFail === 9) {
-      title = 'Location is off'; sub = 'Nothing is counted'; lead = icon('warning', 22); cls = 'is-warn';
-      trail = '<button type="button" class="k-btn is-small is-danger" data-rec="gps">Fix it</button>';
+      title = T('Location is off'); sub = T('Nothing is counted'); lead = icon('warning', 22); cls = 'is-warn';
+      trail = '<button type="button" class="k-btn is-small is-danger" data-rec="gps">' + T('Fix it') + '</button>';
     } else if (waiting) {
-      title = 'Looking for you…'; sub = 'Stand outside for a moment so the phone finds the GPS'; lead = icon('signal', 22); cls = 'is-wait';
+      title = T('Looking for you…'); sub = T('Stand outside for a moment so the phone finds the GPS'); lead = icon('signal', 22); cls = 'is-wait';
     } else if (st.mode === 'lift') {
-      title = 'On the ' + esc(st.name || 'lift'); sub = 'Lift · ' + speed + (height ? ' · ' + height : '');
+      title = st.name ? T('On the {lift}', { lift: esc(st.name) }) : T('On the lift'); sub = T('Lift · {speed}', { speed: speed }) + (height ? ' · ' + height : '');
       lead = icon(liftIcon(st.name), 24); cls = 'is-lift';
     } else if (st.mode === 'run') {
-      var lv = levelName(st.diff);
-      title = st.name ? 'On ' + esc(st.name) + (lv ? ', ' + lv.toLowerCase() + ' run' : '') : (meta.sport === 'board' ? 'Riding' : 'Skiing') + (lv ? ', ' + lv.toLowerCase() + ' run' : '');
+      var lw = LEVEL_EN[st.diff];   // the English key is built from fixed words, never from translated text
+      if (st.name) title = lw ? T('On {name}, ' + lw + ' run', { name: esc(st.name) }) : T('On {name}', { name: esc(st.name) });
+      else title = meta.sport === 'board' ? (lw ? T('Riding, ' + lw + ' run') : T('Riding')) : (lw ? T('Skiing, ' + lw + ' run') : T('Skiing'));
       sub = speed + (height ? ' · ' + height : '');
       lead = icon(meta.sport === 'board' ? 'snowboard' : 'ski', 24); cls = 'is-run ' + levelCls(st.diff);
     } else {
-      title = 'Stopped'; sub = 'Not moving' + (height ? ' · ' + height : ''); lead = icon('person', 22); cls = 'is-idle';
+      title = T('Stopped'); sub = T('Not moving') + (height ? ' · ' + height : ''); lead = icon('person', 22); cls = 'is-idle';
     }
     return '<span class="rec-now-lead ' + cls + '">' + lead + '</span><span class="k-grow"><b class="rec-now-title">' + title + '</b>' +
       '<span class="rec-now-sub">' + sub + '</span></span>' + trail;
@@ -577,18 +586,18 @@
   function sinceHtml(st) {
     var p = Ski.pos;
     if (st.status === 'recording' && p && p.source === 'gps' && p.acc > 40 && Date.now() - p.t < 60000) {
-      return '<span class="k-chip is-warn">Weak GPS, about ' + Math.round(p.acc) + ' m off</span>';
+      return '<span class="k-chip is-warn">' + T('Weak GPS, about {n} m off', { n: Math.round(p.acc) }) + '</span>';
     }
-    return 'Since ' + clock(meta.startedAt);
+    return T('Since {time}', { time: clock(meta.startedAt) });
   }
 
   function notesHtml() {
     var h = '';
-    if (Ski.state.practice && !TEST) h += '<p class="verdict bad rec-verdict">Practice mode is on, so your real position is not used. Turn it off in Settings.</p>';
+    if (Ski.state.practice && !TEST) h += '<p class="verdict bad rec-verdict">' + T('Practice mode is on, so your real position is not used. Turn it off in Settings.') + '</p>';
     else if (Ski.state.gpsFail === 1 || Ski.state.gpsFail === 9) {
-      h += '<p class="verdict bad rec-verdict">The phone is not sharing your location, so nothing is counted. Tap Fix it for the steps.</p>';
+      h += '<p class="verdict bad rec-verdict">' + T('The phone is not sharing your location, so nothing is counted. Tap Fix it for the steps.') + '</p>';
     }
-    if (!native()) h += '<p class="k-fine rec-note">Recording stops if you close this page or lock the phone. Use Pocket to keep it going.</p>';
+    if (!native()) h += '<p class="k-fine rec-note">' + T('Recording stops if you close this page or lock the phone. Use Pocket to keep it going.') + '</p>';
     return h;
   }
 
@@ -596,9 +605,9 @@
     var t = st.totals, f = function (k) { return root.querySelector('[data-f="' + k + '"]'); };
     var set = function (k, html) { var e = f(k); if (e && e.innerHTML !== html) e.innerHTML = html; };
     set('runs', String(t.runs));
-    set('vert', int(t.vertical) + '<small>m</small>');
-    set('dist', km(t.distance) + '<small>km</small>');
-    set('top', kmh(t.topSpeed) + '<small>km/h</small>');
+    set('vert', int(t.vertical) + '<small>' + T('m') + '</small>');
+    set('dist', km(t.distance) + '<small>' + T('km') + '</small>');
+    set('top', kmh(t.topSpeed) + '<small>' + T('km/h') + '</small>');
     set('time', durHtml(elapsed()));
     set('lifts', String(t.lifts));
     set('now', nowHtml(st));
@@ -660,27 +669,28 @@
   function askStop() {
     var t = rec ? rec.totals() : { runs: 0, vertical: 0 };
     var m = openModal('<div class="k-modal-icon is-danger">' + icon('stop', 26) + '</div>' +
-      '<h2 class="k-modal-title">End your day?</h2>' +
-      '<p class="k-modal-text">' + t.runs + ' run' + (t.runs === 1 ? '' : 's') + ' and ' + int(t.vertical) + ' m down so far. Your day will be saved on this phone.</p>' +
-      '<div class="k-modal-actions is-row"><button type="button" class="k-btn" data-rec="stop-no">Keep going</button>' +
-      '<button type="button" class="k-btn is-danger is-primary" data-rec="stop-yes">End day</button></div>');
+      '<h2 class="k-modal-title">' + T('End your day?') + '</h2>' +
+      '<p class="k-modal-text">' + T(t.runs === 1 ? '1 run and {vert} m down so far. Your day will be saved on this phone.' : '{n} runs and {vert} m down so far. Your day will be saved on this phone.',
+        { n: t.runs, vert: int(t.vertical) }) + '</p>' +
+      '<div class="k-modal-actions is-row"><button type="button" class="k-btn" data-rec="stop-no">' + T('Keep going') + '</button>' +
+      '<button type="button" class="k-btn is-danger is-primary" data-rec="stop-yes">' + T('End day') + '</button></div>');
     m.setAttribute('data-soft', '1');
   }
 
   function showRecoveryModal() {
     var r = recovery, text;
-    if (r.nativeOnly) text = 'The app has been recording since ' + clock(r.since) + '. Carry on, or end the day and save it.';
+    if (r.nativeOnly) text = T('The app has been recording since {time}. Carry on, or end the day and save it.', { time: clock(r.since) });
     else {
       var t = r.day.totals || {};
-      text = 'You started at ' + clock(r.day.startedAt) + ' and it was last saved at ' + clock(r.savedAt) + ': ' +
-        (t.runs || 0) + ' run' + (t.runs === 1 ? '' : 's') + ', ' + int(t.vertical) + ' m down.';
+      text = T(t.runs === 1 ? 'You started at {start} and it was last saved at {saved}: 1 run, {vert} m down.' : 'You started at {start} and it was last saved at {saved}: {n} runs, {vert} m down.',
+        { start: clock(r.day.startedAt), saved: clock(r.savedAt), n: t.runs || 0, vert: int(t.vertical) });
     }
     openModal('<div class="k-modal-icon">' + icon('record', 28) + '</div>' +
-      '<h2 class="k-modal-title">Your recording was cut off</h2>' +
+      '<h2 class="k-modal-title">' + T('Your recording was cut off') + '</h2>' +
       '<p class="k-modal-text">' + text + '</p>' +
-      '<div class="k-modal-actions"><button type="button" class="k-btn is-primary is-large" data-rec="carry">Carry on with today’s recording</button>' +
-      '<button type="button" class="k-btn" data-rec="endold">End it</button>' +
-      '<button type="button" class="k-btn is-quiet" data-rec="later">Decide later</button></div>');
+      '<div class="k-modal-actions"><button type="button" class="k-btn is-primary is-large" data-rec="carry">' + T('Carry on with today’s recording') + '</button>' +
+      '<button type="button" class="k-btn" data-rec="endold">' + T('End it') + '</button>' +
+      '<button type="button" class="k-btn is-quiet" data-rec="later">' + T('Decide later') + '</button></div>');
   }
 
   /* ------------------------------------------------------------ pocket mode */
@@ -689,16 +699,16 @@
     pocketEl = document.createElement('div');
     pocketEl.className = 'k-pocket rec-pocket';
     pocketEl.setAttribute('role', 'dialog');
-    pocketEl.setAttribute('aria-label', 'Pocket mode. Press and hold the lock for one second to unlock.');
+    pocketEl.setAttribute('aria-label', T('Pocket mode. Press and hold the lock for one second to unlock.'));
     pocketEl.innerHTML =
       '<div class="k-pocket-top"><div class="k-pocket-clock" data-p="clock"></div><div class="k-pocket-state" data-p="state"></div></div>' +
       '<div class="k-pocket-stats">' +
-        '<div class="k-pocket-stat"><b data-p="runs"></b><span>Runs</span></div>' +
-        '<div class="k-pocket-stat"><b data-p="vert"></b><span>Down</span></div>' +
-        '<div class="k-pocket-stat"><b data-p="time"></b><span>Time</span></div>' +
+        '<div class="k-pocket-stat"><b data-p="runs"></b><span>' + T('Runs') + '</span></div>' +
+        '<div class="k-pocket-stat"><b data-p="vert"></b><span>' + T('Down') + '</span></div>' +
+        '<div class="k-pocket-stat"><b data-p="time"></b><span>' + T('Time') + '</span></div>' +
       '</div>' +
-      '<div class="k-pocket-bottom"><button type="button" class="k-pocket-hold" aria-label="Hold to unlock">' + icon('lock', 32) + '</button>' +
-        '<div class="k-pocket-hint">Hold to unlock</div></div>';
+      '<div class="k-pocket-bottom"><button type="button" class="k-pocket-hold" aria-label="' + T('Hold to unlock') + '">' + icon('lock', 32) + '</button>' +
+        '<div class="k-pocket-hint">' + T('Hold to unlock') + '</div></div>';
     document.body.appendChild(pocketEl);
     document.body.classList.add('rec-in-pocket');
     // every touch in a pocket does nothing, except a steady hold on the lock
@@ -756,42 +766,46 @@
     set('clock', clock(Date.now()));
     var s = q('state');
     s.classList.toggle('is-paused', st.status === 'paused');
-    set('state', st.status === 'paused' ? 'Paused' : 'Recording');
+    set('state', st.status === 'paused' ? T('Paused') : T('Recording'));
     set('runs', String(t.runs));
-    set('vert', int(t.vertical) + '<small>m</small>');
+    set('vert', int(t.vertical) + '<small>' + T('m') + '</small>');
     var m = Math.floor(elapsed() / 60000);
-    set('time', m < 60 ? m + '<small>min</small>' : Math.floor(m / 60) + ':' + pad(m % 60) + '<small>h</small>');
+    set('time', m < 60 ? m + '<small>' + T('min') + '</small>' : Math.floor(m / 60) + ':' + pad(m % 60) + '<small>' + T('h') + '</small>');
   }
 
   /* ------------------------------------------------------------ the day summary (when there is no logbook) */
   function dayLine(d) {
-    var a = new Date(d.startedAt);
-    var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return days[a.getDay()] + ' ' + a.getDate() + ' ' + months[a.getMonth()] + ', ' + clock(d.startedAt) + (d.endedAt ? ' to ' + clock(d.endedAt) : '');
+    var a = new Date(d.startedAt), date;
+    if (isZh()) date = (a.getMonth() + 1) + '月' + a.getDate() + '日 周' + '日一二三四五六'.charAt(a.getDay());
+    else {
+      var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      date = days[a.getDay()] + ' ' + a.getDate() + ' ' + months[a.getMonth()];
+    }
+    return d.endedAt ? T('{date}, {start} to {end}', { date: date, start: clock(d.startedAt), end: clock(d.endedAt) }) : T('{date}, {start}', { date: date, start: clock(d.startedAt) });
   }
 
   function showSummary(day, inLog, fromLast) {
     var t = day.totals || {}, runs = (day.segments || []).filter(function (s) { return s.type === 'run'; });
     var time = day.endedAt ? (t.duration || day.endedAt - day.startedAt) : t.duration || 0;
     var cell = function (v, label, ic) { return '<div class="k-stat"><span class="k-stat-value">' + v + '</span><span class="k-stat-label">' + icon(ic, 15) + label + '</span></div>'; };
-    var h = '<p class="k-sub rec-sum-when">' + esc(dayLine(day)) + ' · on ' + rideWord(day.sport) + (day.resort ? ' · ' + esc(day.resort) : '') + '</p>';
+    var h = '<p class="k-sub rec-sum-when">' + esc(dayLine(day)) + ' · ' + (day.sport === 'board' ? T('on snowboard') : T('on skis')) + (day.resort ? ' · ' + esc(day.resort) : '') + '</p>';
     h += '<div class="k-stats rec-stats">' +
-      cell(String(t.runs || 0), 'Runs', 'run-down') + cell(int(t.vertical) + '<small>m</small>', 'Down', 'vertical') +
-      cell(km(t.distance) + '<small>km</small>', 'Distance', 'distance') + cell(kmh(t.topSpeed) + '<small>km/h</small>', 'Top speed', 'speed') +
-      cell(durHtml(time), 'Time', 'clock') + cell(String(t.lifts || 0), 'Lifts', 'chairlift') + '</div>';
-    h += '<h3 class="k-h">Runs</h3>';
-    if (!runs.length) h += '<p class="k-fine rec-sum-none">No runs were counted. A run needs some time moving downhill with GPS on.</p>';
+      cell(String(t.runs || 0), T('Runs'), 'run-down') + cell(int(t.vertical) + '<small>' + T('m') + '</small>', T('Down'), 'vertical') +
+      cell(km(t.distance) + '<small>' + T('km') + '</small>', T('Distance'), 'distance') + cell(kmh(t.topSpeed) + '<small>' + T('km/h') + '</small>', T('Top speed'), 'speed') +
+      cell(durHtml(time), T('Time'), 'clock') + cell(String(t.lifts || 0), T('Lifts'), 'chairlift') + '</div>';
+    h += '<h3 class="k-h">' + T('Runs') + '</h3>';
+    if (!runs.length) h += '<p class="k-fine rec-sum-none">' + T('No runs were counted. A run needs some time moving downhill with GPS on.') + '</p>';
     else {
       h += '<div class="k-list">' + runs.map(function (s, i) {
         var lv = levelName(s.diff), mins = Math.max(1, Math.round((s.end - s.start) / 60000));
         return '<div class="k-item"><span class="k-item-lead is-bare"><i class="k-mark is-large ' + (levelCls(s.diff) || '') + '"></i></span>' +
-          '<span class="k-item-body"><span class="k-item-title">' + esc(s.name || 'Run ' + (i + 1)) + '</span>' +
-          '<span class="k-item-sub">' + (lv ? lv + ' · ' : '') + km(s.distance) + ' km · ' + mins + ' min</span></span>' +
-          '<span class="k-item-trail">' + int(s.vertical) + ' m<small>down</small></span></div>';
+          '<span class="k-item-body"><span class="k-item-title">' + esc(s.name || T('Run {n}', { n: i + 1 })) + '</span>' +
+          '<span class="k-item-sub">' + (lv ? lv + ' · ' : '') + Ski.fmt.km(s.distance) + ' · ' + T('{n} min', { n: mins }) + '</span></span>' +
+          '<span class="k-item-trail">' + T('{n} m', { n: int(s.vertical) }) + '<small>' + T('down') + '</small></span></div>';
       }).join('') + '</div>';
     }
-    h += '<p class="k-fine">' + (inLog ? 'Saved in your logbook.' : 'Saved on this phone.') + '</p>';
-    Ski.sheet.show('<div class="rec rec-sum">' + h + '</div>', { id: 'rec-day', title: fromLast ? 'Your last day' : 'Your day', closeLabel: 'Done' });
+    h += '<p class="k-fine">' + (inLog ? T('Saved in your logbook.') : T('Saved on this phone.')) + '</p>';
+    Ski.sheet.show('<div class="rec rec-sum">' + h + '</div>', { id: 'rec-day', title: fromLast ? T('Your last day') : T('Your day'), closeLabel: T('Done') });
     // the day's track, so the summary has a picture
     try {
       if (day.rec && window.SkiRecord) {
@@ -835,7 +849,7 @@
 
   Ski.feature({
     id: 'record',
-    tab: { id: 'record', label: 'Record', icon: 'record', order: 30, render: render },
+    tab: { id: 'record', label: T('Record'), icon: 'record', order: 30, render: render },
     init: function () {
       ready = true;
       try { checkSaved(); } catch (e) { if (window.console) console.error('record: check saved day', e); }

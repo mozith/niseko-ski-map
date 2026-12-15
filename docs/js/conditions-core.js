@@ -7,6 +7,10 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  /* Words a person reads go through T: Chinese in the app when it is switched on, the same English in Node. */
+  var T = (typeof SkiI18n !== 'undefined' && SkiI18n.t) ? function (e, v) { return SkiI18n.t(e, v); } : function (e, v) { return v ? e.replace(/\{(\w+)\}/g, function (m, k) { return v[k] === undefined ? m : String(v[k]); }) : e; };
+  var say = T;   // inside build(), T is the top point's numbers, so it uses this name
+
   var API = 'https://api.open-meteo.com/v1/forecast';
   var MODELS = ['jma_seamless', 'best_match'];   // first one wins, the next fills the gaps
   var HOURLY = ['temperature_2m', 'apparent_temperature', 'snowfall', 'weather_code',
@@ -29,6 +33,32 @@
   var VIS_POOR = 1000;
   var SKI_FROM = 8, SKI_TO = 17;    // the hours of the day the callouts look at
   var LIFTS_FROM = 7, LIFTS_TO = 19; // the hours a day's weather word and top gust are taken from
+
+  /* Callout sentences, whole, so each language can order the words its own way. {time} is like 13:00. */
+  var WIND_STRONG = {
+    from: 'Strong gusts at the top from {time}. Upper lifts may stop.',
+    tomorrowFrom: 'Strong gusts at the top tomorrow from {time}. Upper lifts may stop.',
+    now: 'Strong gusts at the top now. Upper lifts may stop.',
+    today: 'Strong gusts at the top today. Upper lifts may stop.',
+    tomorrow: 'Strong gusts at the top tomorrow. Upper lifts may stop.'
+  };
+  var WIND_VERY = {
+    from: 'Very strong wind at the top from {time}. Many lifts may stop.',
+    tomorrowFrom: 'Very strong wind at the top tomorrow from {time}. Many lifts may stop.',
+    now: 'Very strong wind at the top now. Many lifts may stop.',
+    today: 'Very strong wind at the top today. Many lifts may stop.',
+    tomorrow: 'Very strong wind at the top tomorrow. Many lifts may stop.'
+  };
+  var POOR_VIS = {
+    'today': 'Poor visibility today.', 'tomorrow': 'Poor visibility tomorrow.',
+    'this morning': 'Poor visibility this morning.', 'this afternoon': 'Poor visibility this afternoon.',
+    'tomorrow morning': 'Poor visibility tomorrow morning.', 'tomorrow afternoon': 'Poor visibility tomorrow afternoon.'
+  };
+  var WET = {
+    'today': 'Rain at the bottom today. The snow will be wet.', 'tomorrow': 'Rain at the bottom tomorrow. The snow will be wet.',
+    'this morning': 'Rain at the bottom this morning. The snow will be wet.', 'this afternoon': 'Rain at the bottom this afternoon. The snow will be wet.',
+    'tomorrow morning': 'Rain at the bottom tomorrow morning. The snow will be wet.', 'tomorrow afternoon': 'Rain at the bottom tomorrow afternoon. The snow will be wet.'
+  };
 
   var ICONS = ['sun', 'cloud-sun', 'cloud', 'fog', 'drizzle', 'rain', 'sleet', 'snow', 'heavy-snow', 'storm', 'wind'];
 
@@ -66,9 +96,13 @@
   var CODE_MAP = {}, CODE_RANK = {};
   CODES.forEach(function (c, i) { CODE_MAP[c[0]] = { text: c[1], icon: c[2] }; CODE_RANK[c[0]] = i; });
 
+  /* 'Snow' is also the name of the Snow button, which other languages word differently, so the weather word
+     gets its own key. The {weather} gap is always empty: the English reads exactly 'Snow'. */
+  var SAME_WORD = { 'Snow': 'Snow{weather}' };
+
   function describe(code) {
     var d = CODE_MAP[code];
-    return d ? { text: d.text, icon: d.icon } : { text: 'Unknown', icon: 'cloud' };
+    return d ? { text: T(SAME_WORD[d.text] || d.text, { weather: '' }), icon: d.icon } : { text: T('Unknown'), icon: 'cloud' };
   }
 
   function isFog(code) { return code === 45 || code === 48; }
@@ -307,7 +341,8 @@
       });
     }
 
-    var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    /* 'Mon 15'. One whole label per weekday, so each language can put the date where it belongs. */
+    var WD = ['Sun {d}', 'Mon {d}', 'Tue {d}', 'Wed {d}', 'Thu {d}', 'Fri {d}', 'Sat {d}'];
     var days = [];
     for (var d = 0; d < 7; d++) {
       var a = iDay + d * 24, b = a + 23, L = local(day0 + d * DAY);
@@ -315,7 +350,7 @@
       var code = typical(T.code, a + LIFTS_FROM, a + LIFTS_TO), gust = maxOf(T.gust, a + LIFTS_FROM, a + LIFTS_TO);
       days.push({
         date: L.getUTCFullYear() + '-' + pad(L.getUTCMonth() + 1) + '-' + pad(L.getUTCDate()),
-        dayLabel: WD[L.getUTCDay()] + ' ' + L.getUTCDate(),
+        dayLabel: say(WD[L.getUTCDay()], { d: L.getUTCDate() }),
         snowCm: whole(sum(S, a, a + 24)),
         minTopC: whole(minOf(T.temp, a, b)), maxBaseC: whole(maxOf(B.temp, a, b)),
         gustKmh: to5(gust),
@@ -349,36 +384,37 @@
       var from = dayAt + SKI_FROM, to = dayAt + SKI_TO;
       var fromNow = today && i0 >= from;
       if (fromNow) from = i0;
-      var when = today ? '' : ' tomorrow';
       var list = [];
-      var add = function (weight, text) { list.push({ w: weight, text: text }); };
+      var add = function (weight, text, vars) { list.push({ w: weight, text: say(text, vars) }); };
 
       /* wind at the top */
       var gMax = maxOf(T.gust, from, to), gFirst = -1;
       each(T.gust, from, to, function (v, i) { if (gFirst < 0 && v >= GUST_STRONG) gFirst = i; });
       if (gFirst >= 0) {
         var very = gMax >= GUST_VERY_STRONG;
-        var gWhen = gFirst > from ? when + ' from ' + label(gFirst) : fromNow ? ' now' : today ? ' today' : when;
-        add(very ? 100 : 80, (very ? 'Very strong wind at the top' : 'Strong gusts at the top') + gWhen + '. ' +
-          (very ? 'Many lifts may stop.' : 'Upper lifts may stop.'));
+        var gWhen = gFirst > from ? (today ? 'from' : 'tomorrowFrom') : fromNow ? 'now' : today ? 'today' : 'tomorrow';
+        add(very ? 100 : 80, (very ? WIND_VERY : WIND_STRONG)[gWhen], { time: label(gFirst) });
       }
 
       /* cold at the top */
       var cold = minOf(T.feels, from, to);
-      if (cold != null && cold <= FEELS_DANGER) add(95, 'Dangerously cold at the top' + when + ': feels like ' + whole(cold) + '. Cover all skin.');
-      else if (cold != null && cold <= FEELS_VERY_COLD) add(70, 'Very cold at the top' + when + ': feels like ' + whole(cold) + '.');
+      if (cold != null && cold <= FEELS_DANGER) {
+        add(95, today ? 'Dangerously cold at the top: feels like {n}. Cover all skin.' : 'Dangerously cold at the top tomorrow: feels like {n}. Cover all skin.', { n: whole(cold) });
+      } else if (cold != null && cold <= FEELS_VERY_COLD) {
+        add(70, today ? 'Very cold at the top: feels like {n}.' : 'Very cold at the top tomorrow: feels like {n}.', { n: whole(cold) });
+      }
 
       /* snow */
       if (h0 < 12) {
         var night = sum(S, iDay - 6, Math.min(i0, iDay + SKI_FROM));     // 18:00 last night until now, or 08:00
         var more = sum(S, i0, iDay + 18);
-        if (night >= SNOW_BIG) add(85, 'Lots of fresh snow overnight: about ' + whole(night) + ' cm.');
-        else if (night >= SNOW_FRESH) add(82, 'Fresh snow overnight: about ' + whole(night) + ' cm.');
-        if (more >= SNOW_FRESH + 2) add(50, 'More snow today: about ' + whole(more) + ' cm by evening.');
+        if (night >= SNOW_BIG) add(85, 'Lots of fresh snow overnight: about {n} cm.', { n: whole(night) });
+        else if (night >= SNOW_FRESH) add(82, 'Fresh snow overnight: about {n} cm.', { n: whole(night) });
+        if (more >= SNOW_FRESH + 2) add(50, 'More snow today: about {n} cm by evening.', { n: whole(more) });
       } else {
         var tonight = sum(S, iDay + 18, iDay + 30);
-        if (tonight >= SNOW_BIG) add(85, 'Heavy snow tonight: about ' + whole(tonight) + ' cm by morning.');
-        else if (tonight >= SNOW_FRESH) add(82, 'Snow tonight: about ' + whole(tonight) + ' cm by morning.');
+        if (tonight >= SNOW_BIG) add(85, 'Heavy snow tonight: about {n} cm by morning.', { n: whole(tonight) });
+        else if (tonight >= SNOW_FRESH) add(82, 'Snow tonight: about {n} cm by morning.', { n: whole(tonight) });
       }
 
       /* fog and rain, by half of the day */
@@ -388,18 +424,18 @@
         if (a + p < 2) return null;                                      // one odd hour is not worth a line
         var am = a > 0 && a >= p / 3, pm = p > 0 && p >= a / 3;
         if (am && pm) return today ? 'today' : 'tomorrow';
-        return (today ? 'this ' : 'tomorrow ') + (am ? 'morning' : 'afternoon');
+        return (today ? 'this ' : 'tomorrow ') + (am ? 'morning' : 'afternoon');      // also the key into POOR_VIS and WET
       };
       var poor = half(function (i) {
         return isFog(T.code[i]) || isFog(B.code[i]) || (T.vis[i] != null && T.vis[i] < VIS_POOR) || (B.vis[i] != null && B.vis[i] < VIS_POOR);
       });
-      if (poor) add(60, 'Poor visibility ' + poor + '.');
+      if (poor) add(60, POOR_VIS[poor]);
       var rain = half(function (i) { return isRain(B.code[i]); });
-      if (rain) add(55, 'Rain at the bottom ' + rain + '. The snow will be wet.');
+      if (rain) add(55, WET[rain]);
 
       /* nothing to warn about */
       if (!list.length && (gMax == null || gMax < 30) && (CODE_RANK[typical(T.code, from, to)] || 0) <= CODE_RANK[2]) {
-        add(10, 'Clear and calm' + (today ? ' today' : when) + '. A good day to ski.');
+        add(10, today ? 'Clear and calm today. A good day to ski.' : 'Clear and calm tomorrow. A good day to ski.');
       }
 
       list.sort(function (x, y) { return y.w - x.w; });
@@ -445,8 +481,8 @@
     var resort = opts.resort;
     var fetchFn = opts.fetch || (typeof fetch === 'function' ? fetch : null);
     var pt = opts.data ? points(opts.data)[resort] : null;
-    if (!pt) return Promise.reject(new Error('There is no weather for that resort.'));
-    if (!fetchFn) return Promise.reject(new Error(NO_NETWORK));
+    if (!pt) return Promise.reject(new Error(T('There is no weather for that resort.')));
+    if (!fetchFn) return Promise.reject(new Error(T(NO_NETWORK)));
     var key = KEY + resort;
 
     return readStore(opts.store, key).then(function (cached) {
@@ -466,7 +502,7 @@
         var t = clock(opts.now);
         var old = cached && Math.abs(t - cached.fetched) < STALE_MAX_MS ? build(resort, cached, t, true) : null;
         if (old) return old;
-        throw new Error(NO_NETWORK);
+        throw new Error(T(NO_NETWORK));
       });
     });
   }
@@ -481,6 +517,6 @@
     icons: ICONS.slice(),
     codes: CODES.map(function (c) { return c[0]; }),
     resorts: RESORTS.slice(),
-    credit: 'Weather data by Open-Meteo.com (CC BY 4.0)'
+    credit: T('Weather data by Open-Meteo.com (CC BY 4.0)')
   };
 });

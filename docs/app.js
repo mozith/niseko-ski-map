@@ -9,6 +9,25 @@
   var TEXT = ['#0d6b36', '#b3151b', '#20232a', '#20232a'];
   var LIFT_COLOR = '#3a3f4b';
   var LEVEL_NAME = { 0: 'Green only', 1: 'Green + red', 3: 'All runs' };
+  /* Text a person reads, in the chosen language (js/i18n.js). The English text is the key. */
+  function tr(e, v) {
+    if (window.SkiI18n) return SkiI18n.t(e, v);
+    return v ? e.replace(/\{(\w+)\}/g, function (m, k) { return v[k] === undefined ? m : String(v[k]); }) : e;
+  }
+  /* For an English word that means two things on different screens: Chinese comes from its own key. */
+  function trAs(key, en, v) { return window.SkiI18n && SkiI18n.lang() !== 'en' ? tr(key, v) : tr(en, v); }
+  var DIFF_RUN = ['Green run', 'Red run', 'Black run', 'Expert run'];
+  var DIFF_TAG = ['GREEN', 'RED', 'BLACK', 'EXPERT'];
+  var DIFF_LOW = ['green', 'red', 'black', 'expert'];
+  function runWord(d) { return tr(DIFF_RUN[d]); }                  // 'Green run'
+  function diffTag(d) { return tr(DIFF_TAG[d]); }                  // 'GREEN'
+  function diffLow(d) { return tr(DIFF_LOW[d]); }                  // 'green'
+  function levelLow() { return tr(LEVEL_NAME[S.level].toLowerCase()); }   // 'green only'
+  function resName(n) { return n ? tr(n) : n; }                    // resort names have Chinese in the word list
+  /* Unnamed runs are called 'Connecting trail' in route.js; show that in the chosen language. */
+  function trailName(n) { return n === 'Connecting trail' ? tr('Connecting trail') : n; }
+  var LIST_SEP = trAs('list separator', ', ');
+  function placeName(p) { return p.kind === 'toilets' ? tr('Toilets') : p.kind === 'firstaid' ? tr(p.name) : p.name; }
   var SUMMIT = { lat: 42.8750, lon: 140.6590 };          // top of Mt Niseko Annupuri
   var BASE = location.origin + location.pathname.replace(/[^\/]*$/, '');
   var UA = navigator.userAgent || '';
@@ -50,7 +69,7 @@
   window.__ski = S;
 
   function opts() { return { level: S.level, board: S.ride === 'board', closedLifts: S.blockedLifts || S.closed.lifts, closedRuns: S.closed.runs }; }
-  function metres(m) { return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.max(10, Math.round(m / 10) * 10) + ' m'; }
+  function metres(m) { return m >= 1000 ? tr('{n} km', { n: (m / 1000).toFixed(1) }) : tr('{n} m', { n: Math.max(10, Math.round(m / 10) * 10) }); }
 
   /* ------------------------------------------------------------------ live lift status
      Read from the public feed behind Niseko United's own lift-status page. It only ever says more
@@ -74,20 +93,41 @@
     if (S.live.ok && Date.now() - S.live.at > 30 * 60000) S.live.ok = false;   // too old to trust
     return S.useLive && S.live.ok;
   }
+  /* The resort's own notes come in English. In Chinese, turn the ones we know into Chinese, and mark any
+     other note as the resort's own words so a reader knows why it is in English. */
+  var MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  function feedNote(c) {
+    if (!c || !window.SkiI18n || window.SkiI18n.lang() !== 'zh') return c;
+    var s = String(c).trim();
+    s = s.replace(/scheduled to begin operations on\s+([a-z]+)\.?\s*(\d{1,2})\.?/ig, function (m, mon, d) {
+      var n = MONTHS[mon.slice(0, 3).toLowerCase()];
+      return n ? '计划 ' + n + '月' + d + '日开始运行' : m;
+    });
+    s = s.replace(/opening date:\s*to be confirmed\.?/ig, '开放日期待定');
+    s = s.replace(/\(?\s*subject to snow and course conditions\s*\)?\.?/ig, '（视雪况和雪道状况而定）');
+    s = s.replace(/(\d{1,2}:\d{2})\s*[～~\-]\s*(\d{1,2}:\d{2}),\s*download\s*(\d{1,2}:\d{2})/ig, '运行 $1～$2，$3 前可乘缆车下山');
+    s = s.replace(/for advanced users only/ig, '仅限高级滑雪者');
+    s = s.replace(/advanced only/ig, '仅限高级滑雪者');
+    s = s.replace(/ungroomed/ig, '未压雪').replace(/groomed/ig, '已压雪');
+    s = s.replace(/\s*\/\s*/g, '，').replace(/\s+（/g, '（').trim();
+    if (/[A-Za-z]{3,}/.test(s)) return '雪场原文：' + c;
+    return s;
+  }
+
   function liftState(l) {
-    if (S.closed.lifts[l.id]) return { code: 'closed', text: 'You marked it closed' };
+    if (S.closed.lifts[l.id]) return { code: 'closed', text: tr('You marked it closed') };
     var row = liveOn() && l.live ? S.live.lifts[l.live[0] + ':' + l.live[1]] : null;
     if (!row) return { code: 'unknown', text: '' };
-    var c = row.comment || '', note = c.length > 3 && norm(c) !== norm(row.name) && norm(c) !== norm(l.name) ? c : '';
+    var c = row.comment || '', note = c.length > 3 && norm(c) !== norm(row.name) && norm(c) !== norm(l.name) ? feedNote(c) : '';
     // The feed's words for lifts (seen 15 Dec 2026): OPERATING, STANDBY, SUSPENDED, TODAY_CLOSED; OPEN and CLOSED too.
     // Only a lift the feed clearly calls closed is left out of routes. A word we do not know never blocks a route.
     var st = String(row.status || '').toUpperCase();
-    if (st === 'OPEN' || st === 'OPERATING' || st === 'RUNNING') return { code: 'open', text: 'Running' + (row.end_time ? ' until ' + row.end_time : ''), note: note };
-    if (st === 'SUSPENDED') return { code: 'off', text: 'Not running', note: note };
-    if (st === 'STANDBY' || st === 'HOLD' || st === 'PREPARING') return { code: 'wait', text: 'On standby, not moving yet' + (row.start_time ? ' (due ' + row.start_time + ')' : ''), note: note };
+    if (st === 'OPEN' || st === 'OPERATING' || st === 'RUNNING') return { code: 'open', text: row.end_time ? tr('Running until {time}', { time: row.end_time }) : tr('Running'), note: note };
+    if (st === 'SUSPENDED') return { code: 'off', text: tr('Not running'), note: note };
+    if (st === 'STANDBY' || st === 'HOLD' || st === 'PREPARING') return { code: 'wait', text: row.start_time ? tr('On standby, not moving yet (due {time})', { time: row.start_time }) : tr('On standby, not moving yet'), note: note };
     if (st === 'TODAY_CLOSED' || st === 'CLOSED') {
-      if (inHours(row)) return { code: 'closed', text: 'Closed today', note: note };
-      return { code: 'night', text: 'Closed for the day' + (row.start_time ? ', opens ' + row.start_time : ''), note: note };
+      if (inHours(row)) return { code: 'closed', text: tr('Closed today'), note: note };
+      return { code: 'night', text: row.start_time ? tr('Closed for the day, opens {time}', { time: row.start_time }) : tr('Closed for the day'), note: note };
     }
     return { code: 'unknown', text: '' };
   }
@@ -153,16 +193,16 @@
       if (S.view === 'lifts') { var keep = $('sheet-body').scrollTop; showLifts(); $('sheet-body').scrollTop = keep; }
       if (liveSignature() !== before) {
         updateStatus();
-        if (S.route && goTo(S.route.goal, true)) toast('Lift status changed: your way was worked out again.');
+        if (S.route && goTo(S.route.goal, true)) toast(tr('Lift status changed: your way was worked out again.'));
       }
     });
   }
   function liveLine() {
-    if (!S.useLive) return 'Live lift status is switched off in settings.';
-    if (!liveOn() && S.liveLoading) return 'Checking live lift status\u2026';
-    if (!liveOn()) return 'Live lift status is not available right now, so every lift is treated as running. Check the lift boards.';
+    if (!S.useLive) return tr('Live lift status is switched off in settings.');
+    if (!liveOn() && S.liveLoading) return tr('Checking live lift status\u2026');
+    if (!liveOn()) return tr('Live lift status is not available right now, so every lift is treated as running. Check the lift boards.');
     var d = new Date(S.live.at), mm = d.getMinutes();
-    return 'Lift status: Niseko United feed, checked ' + d.getHours() + ':' + (mm < 10 ? '0' : '') + mm + '.';
+    return tr('Lift status: Niseko United feed, checked {time}.', { time: d.getHours() + ':' + (mm < 10 ? '0' : '') + mm });
   }
   setInterval(fetchLive, 4 * 60000);
   document.addEventListener('visibilitychange', function () {
@@ -193,7 +233,9 @@
     center: [140.693, 42.862], zoom: 13.1, bearing: S.tilt ? 298 : 0, pitch: S.tilt ? 52 : 0,
     minZoom: 10.5, maxZoom: 18.5, maxPitch: 68,
     maxBounds: [[140.40, 42.70], [140.92, 43.02]],
-    attributionControl: false
+    attributionControl: false,
+    // Chinese and Japanese characters on the map come from the phone's own fonts; ask for the simplified Chinese ones
+    localIdeographFontFamily: "'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif"
   });
   window.__map = map;
   map.once('load', function () { var at = document.querySelector('.maplibregl-ctrl-attrib'); if (at) { at.classList.remove('maplibregl-compact-show'); at.removeAttribute('open'); } });
@@ -257,7 +299,7 @@
         return { type: 'Feature', properties: { name: clean(t.n), big: t.big ? 1 : 0 }, geometry: { type: 'Point', coordinates: t.p } };
       }) });
       map.getSource('peaks').setData({ type: 'FeatureCollection', features: sc.peaks.map(function (t) {
-        return { type: 'Feature', properties: { name: clean(t.n) + (t.e ? '\n' + t.e + ' m' : '') }, geometry: { type: 'Point', coordinates: t.p } };
+        return { type: 'Feature', properties: { name: clean(t.n) + (t.e ? '\n' + tr('{n} m', { n: t.e }) : '') }, geometry: { type: 'Point', coordinates: t.p } };
       }) });
     }).catch(function () { /* the map still works without scenery */ });
   }
@@ -375,7 +417,7 @@
       return { type: 'Feature', properties: { major: r.major ? 1 : 0 }, geometry: { type: 'LineString', coordinates: lonlat(r.pts) } };
     }) });
     map.getSource('places').setData({ type: 'FeatureCollection', features: d.places.filter(function (p) { return p.kind === 'food' || p.kind === 'toilets' || p.kind === 'firstaid'; }).map(function (p) {
-      return { type: 'Feature', properties: { kind: p.kind, label: p.kind === 'toilets' ? 'WC' : p.kind === 'firstaid' ? 'Ski patrol' : clean(p.name) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
+      return { type: 'Feature', properties: { kind: p.kind, label: p.kind === 'toilets' ? tr('WC') : p.kind === 'firstaid' ? tr('Ski patrol') : clean(p.name) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
     }) });
     var resorts = {};
     d.lifts.forEach(function (l) {
@@ -384,7 +426,7 @@
     });
     map.getSource('resorts').setData({ type: 'FeatureCollection', features: Object.keys(resorts).map(function (name) {
       var r = resorts[name];
-      return { type: 'Feature', properties: { name: name === 'Moiwa' ? 'Moiwa (other ticket)' : name }, geometry: { type: 'Point', coordinates: [r.lon / r.n, r.lat / r.n] } };
+      return { type: 'Feature', properties: { name: name === 'Moiwa' ? tr('Moiwa (other ticket)') : resName(name) }, geometry: { type: 'Point', coordinates: [r.lon / r.n, r.lat / r.n] } };
     }) });
     S.ready = true;
     loadScene();
@@ -591,7 +633,7 @@
     if (S.practice && S.pos && S.pos.source === 'pretend') return;
     var c = g.coords;
     S.gpsFail = null;
-    if (S.view === 'lochelp') { back(); toast('Found you.'); }
+    if (S.view === 'lochelp') { back(); toast(tr('Found you.')); }
     setPos({
       lat: c.latitude, lon: c.longitude, acc: c.accuracy, source: 'gps', t: g.timestamp || Date.now(), alt: (c.altitude == null || isNaN(c.altitude)) ? null : c.altitude,
       speed: c.speed, moveHeading: (c.speed > 1.5 && c.heading != null && !isNaN(c.heading)) ? c.heading : null
@@ -619,21 +661,23 @@
   }
   function locationHelp() {
     var steps;
-    if (S.gpsFail === 9) steps = '<p class="sub">This browser cannot read a location at all. Open the page in Safari.</p>';
+    if (S.gpsFail === 9) steps = '<p class="sub">' + tr('This browser cannot read a location at all. Open the page in Safari.') + '</p>';
     else if (IS_IOS) steps =
-      '<ol class="how"><li>Use <b>Safari</b>. Other iPhone browsers (Arc, Chrome and so on) often do not pass your location to a web page.</li>' +
-      '<li>iPhone <b>Settings</b>, Privacy &amp; Security, <b>Location Services</b>: on. In that list tap <b>Safari Websites</b> and choose <b>While Using the App</b>, with Precise Location on.</li>' +
-      '<li>Back in Safari: tap the button at the left of the address bar, <b>Website Settings</b>, Location, <b>Allow</b>.</li>' +
-      '<li>Tap <b>Try again</b> below and choose Allow when the iPhone asks.</li></ol>';
+      '<ol class="how"><li>' + tr('Use <b>Safari</b>. Other iPhone browsers (Arc, Chrome and so on) often do not pass your location to a web page.') + '</li>' +
+      '<li>' + tr('iPhone <b>Settings</b>, Privacy &amp; Security, <b>Location Services</b>: on. In that list tap <b>Safari Websites</b> and choose <b>While Using the App</b>, with Precise Location on.') + '</li>' +
+      '<li>' + tr('Back in Safari: tap the button at the left of the address bar, <b>Website Settings</b>, Location, <b>Allow</b>.') + '</li>' +
+      '<li>' + tr('Tap <b>Try again</b> below and choose Allow when the iPhone asks.') + '</li></ol>';
     else if (IS_MAC) steps =
-      '<ol class="how"><li>Mac <b>System Settings</b>, Privacy &amp; Security, <b>Location Services</b>: switch it on for this browser.</li>' +
-      '<li>Click the icon at the left of the address bar, set <b>Location</b> to Allow, then reload the page.</li>' +
-      '<li>A Mac only knows roughly where it is. The real test is on the phone.</li></ol>';
-    else steps = '<ol class="how"><li>Turn on Location on the device.</li><li>Allow location for this browser and this page, then tap Try again.</li></ol>';
-    sheet(head('Location is not coming through') +
-      '<p class="sub">The ' + (IS_MAC ? 'Mac' : 'phone') + ' refused to give this page your location' + (S.gpsFail === 1 ? '' : ', or has not found you yet') + '.</p>' + steps +
-      '<div class="btns"><button class="big" data-act="locate-retry" type="button">Try again</button>' +
-      '<button class="big ghost" data-act="practice-on" type="button">Practice: I’ll tap the map</button></div>', 'lochelp');
+      '<ol class="how"><li>' + tr('Mac <b>System Settings</b>, Privacy &amp; Security, <b>Location Services</b>: switch it on for this browser.') + '</li>' +
+      '<li>' + tr('Click the icon at the left of the address bar, set <b>Location</b> to Allow, then reload the page.') + '</li>' +
+      '<li>' + tr('A Mac only knows roughly where it is. The real test is on the phone.') + '</li></ol>';
+    else steps = '<ol class="how"><li>' + tr('Turn on Location on the device.') + '</li><li>' + tr('Allow location for this browser and this page, then tap Try again.') + '</li></ol>';
+    var refused = IS_MAC ? (S.gpsFail === 1 ? 'The Mac refused to give this page your location.' : 'The Mac refused to give this page your location, or has not found you yet.')
+      : (S.gpsFail === 1 ? 'The phone refused to give this page your location.' : 'The phone refused to give this page your location, or has not found you yet.');
+    sheet(head(tr('Location is not coming through')) +
+      '<p class="sub">' + tr(refused) + '</p>' + steps +
+      '<div class="btns"><button class="big" data-act="locate-retry" type="button">' + tr('Try again') + '</button>' +
+      '<button class="big ghost" data-act="practice-on" type="button">' + tr('Practice: I’ll tap the map') + '</button></div>', 'lochelp');
   }
 
   var lastOri = 0;
@@ -667,9 +711,9 @@
   function setKeepOn(on) {
     S.keepOn = on;
     if (on && navigator.wakeLock) {
-      navigator.wakeLock.request('screen').then(function (l) { S.wakeLock = l; }).catch(function () { toast('This phone would not keep the screen on.'); S.keepOn = false; });
+      navigator.wakeLock.request('screen').then(function (l) { S.wakeLock = l; }).catch(function () { toast(tr('This phone would not keep the screen on.')); S.keepOn = false; });
     } else if (S.wakeLock) { S.wakeLock.release(); S.wakeLock = null; }
-    if (on && !navigator.wakeLock) { toast('Keeping the screen on is not supported here.'); S.keepOn = false; }
+    if (on && !navigator.wakeLock) { toast(tr('Keeping the screen on is not supported here.')); S.keepOn = false; }
   }
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && S.keepOn) setKeepOn(true);
@@ -694,30 +738,30 @@
     if (!S.net) return;
     if (!p) {
       bar.className = 'pill';
-      if (S.gpsFail === 1 || S.gpsFail === 9) bar.innerHTML = 'Location is off<small>Tap here for how to turn it on</small>';
-      else if (S.watch != null) bar.innerHTML = 'Finding you…<small>Works best outside, away from buildings</small>';
-      else bar.innerHTML = S.practice ? 'Practice mode<small>Tap the map to stand there</small>' : 'Map only<small>Tap the round target button to show where you are</small>';
+      if (S.gpsFail === 1 || S.gpsFail === 9) bar.innerHTML = tr('Location is off') + '<small>' + tr('Tap here for how to turn it on') + '</small>';
+      else if (S.watch != null) bar.innerHTML = tr('Finding you…') + '<small>' + tr('Works best outside, away from buildings') + '</small>';
+      else bar.innerHTML = S.practice ? tr('Practice mode') + '<small>' + tr('Tap the map to stand there') + '</small>' : tr('Map only') + '<small>' + tr('Tap the round target button to show where you are') + '</small>';
       return;
     }
     var loc = R.locate(S.net, p.lat, p.lon), lift = detectLift(loc), cls = 'pill', main, sub = '';
     S.loc = loc;
-    var weak = p.source === 'gps' && p.acc > 45 ? ' · GPS weak (±' + Math.round(p.acc) + ' m)' : '';
-    var tag = p.source === 'pretend' ? 'Practice · ' : '';
+    var weak = p.source === 'gps' && p.acc > 45 ? ' · ' + tr('GPS weak (±{n} m)', { n: Math.round(p.acc) }) : '';
+    var tag = p.source === 'pretend' ? tr('Practice') + ' · ' : '';
     if (lift) {
       var warnTop = S.liftTrack.on === 'up' ? topWarning(S.data.lifts.indexOf(lift)) : '';
-      cls += warnTop ? ' d1 alarm' : ' lift'; main = 'On ' + esc(lift.name);
-      sub = (S.liftTrack.on === 'down' ? 'Riding down' : warnTop ? warnTop.toUpperCase() : 'Riding up to ' + lift.topEle + ' m') + weak;
+      cls += warnTop ? ' d1 alarm' : ' lift'; main = tr('On {name}', { name: esc(lift.name) });
+      sub = (S.liftTrack.on === 'down' ? tr('Riding down') : warnTop ? warnTop.toUpperCase() : tr('Riding up to {ele} m', { ele: lift.topEle })) + weak;
     } else if (loc.run) {
       var r = loc.run, above = r.diff > S.level;
       cls += ' d' + r.diff + (above ? ' alarm' : '');
-      main = esc(r.name || 'Unnamed trail');
-      sub = tag + DIFF[r.diff] + ' run' + (above ? ' · ABOVE YOUR LEVEL' : '') + weak;
+      main = esc(r.name || tr('Unnamed trail'));
+      sub = tag + runWord(r.diff) + (above ? ' · ' + tr('ABOVE YOUR LEVEL') : '') + weak;
     } else if (loc.nearRun && loc.runDist < 400) {
-      main = 'Not on a marked run';
-      sub = tag + 'Nearest: ' + esc(loc.nearRun.name || 'a trail') + ' (' + DIFF[loc.nearRun.diff].toLowerCase() + '), ' + metres(loc.runDist) + weak;
+      main = tr('Not on a marked run');
+      sub = tag + tr('Nearest: {name} ({level}), {dist}', { name: esc(loc.nearRun.name || tr('a trail')), level: diffLow(loc.nearRun.diff), dist: metres(loc.runDist) }) + weak;
     } else {
-      main = 'Away from the runs';
-      sub = tag + (loc.nearRun && loc.runDist < 20000 ? 'Nearest run is ' + metres(loc.runDist) + ' away' : 'Outside the Niseko map') + weak;
+      main = tr('Away from the runs');
+      sub = tag + (loc.nearRun && loc.runDist < 20000 ? tr('Nearest run is {dist} away', { dist: metres(loc.runDist) }) : tr('Outside the Niseko map')) + weak;
     }
     bar.className = cls;
     bar.innerHTML = main + '<small>' + sub + '</small>';
@@ -771,7 +815,7 @@
   function topWarning(i) {
     var s = S.liftSafe && S.liftSafe[i];
     if (!s || s.ok) return '';
-    return 'From the top, the only ways down are ' + DIFF[s.worst].toLowerCase() + ' or harder';
+    return tr('From the top, the only ways down are {level} or harder', { level: diffLow(s.worst) });
   }
 
   function drawRoute() {
@@ -806,8 +850,8 @@
     if (!st) { needLocation(); return false; }
     var plan = R.plan(S.net, st.node, goal.nodes, opts());
     if (!plan || !plan.steps.length) {
-      if (plan && !plan.steps.length) toast('You are already there.');
-      else toast('No way found from here to ' + goal.name + '.');
+      if (plan && !plan.steps.length) toast(tr('You are already there.'));
+      else toast(tr('No way found from here to {name}.', { name: goal.name }));
       return false;
     }
     S.route = { goal: goal, plan: plan, step: 0, left: null, walkIn: st.d > 70 ? st.d : 0 };
@@ -828,7 +872,7 @@
     if (!S.route || !S.pos) return;
     var N = S.data.graph.nodes, end = N[S.route.plan.path.end], p = S.pos;
     if (R.dist(p.lat, p.lon, end[0], end[1]) < 35) {
-      toast('You have arrived: ' + S.route.goal.name);
+      toast(tr('You have arrived: {name}', { name: S.route.goal.name }));
       endRoute();
       return;
     }
@@ -838,7 +882,7 @@
       S.offCount++;
       if (S.offCount >= (p.source === 'pretend' ? 1 : 3)) {
         S.offCount = 0;
-        if (goTo(S.route.goal, true)) toast('New way worked out from where you are now.');
+        if (goTo(S.route.goal, true)) toast(tr('New way worked out from where you are now.'));
         return;
       }
     } else S.offCount = 0;
@@ -903,7 +947,7 @@
     return body;
   }
   function head(title, closeLabel) {
-    return '<div class="head"><h2>' + title + '</h2><button class="x" data-act="close" type="button">' + (closeLabel || 'Close') + '</button></div>';
+    return '<div class="head"><h2>' + title + '</h2><button class="x" data-act="close" type="button">' + (closeLabel || tr('Close')) + '</button></div>';
   }
   /* Show the current tab's own content. */
   function showIdle() {
@@ -912,26 +956,26 @@
     if (t && t.id === 'go' && S.route) { showRoute(); return; }
     var body = sheet('', 'idle');
     if (!t) return;
-    try { t.render(body); } catch (e) { body.innerHTML = '<p class="sub">This part did not load. Try again in a moment.</p>'; if (window.console) console.error(e); }
+    try { t.render(body); } catch (e) { body.innerHTML = '<p class="sub">' + tr('This part did not load. Try again in a moment.') + '</p>'; if (window.console) console.error(e); }
     sizeSide();
   }
   function rerender() { if (S.view === 'idle') showIdle(); }
 
   function legendHtml() {
-    return '<div class="k-legend" aria-label="What the lines mean">' +
-      '<span class="k-chip"><i class="k-line" style="background:' + COLOR[0] + '"></i>Green: easy</span>' +
-      '<span class="k-chip"><i class="k-line" style="background:' + COLOR[1] + '"></i>Red: medium</span>' +
-      '<span class="k-chip"><i class="k-line" style="background:' + COLOR[2] + '"></i>Black: hard</span>' +
-      '<span class="k-chip"><i class="k-line is-lift" style="background:' + LIFT_COLOR + '"></i>Lift</span>' +
-      '<button type="button" class="k-chip is-action" data-act="settings">Showing: ' + LEVEL_NAME[S.level].toLowerCase() + '</button></div>';
+    return '<div class="k-legend" aria-label="' + tr('What the lines mean') + '">' +
+      '<span class="k-chip"><i class="k-line" style="background:' + COLOR[0] + '"></i>' + tr('Green: easy') + '</span>' +
+      '<span class="k-chip"><i class="k-line" style="background:' + COLOR[1] + '"></i>' + tr('Red: medium') + '</span>' +
+      '<span class="k-chip"><i class="k-line" style="background:' + COLOR[2] + '"></i>' + tr('Black: hard') + '</span>' +
+      '<span class="k-chip"><i class="k-line is-lift" style="background:' + LIFT_COLOR + '"></i>' + tr('Lift') + '</span>' +
+      '<button type="button" class="k-chip is-action" data-act="settings">' + tr('Showing: {level}', { level: levelLow() }) + '</button></div>';
   }
   function renderMapTab(body) {
     var html = '';
     if (S.route) {
       var nt = nextTurn(S.route);
-      html += '<button type="button" class="turn is-small" data-act="open-go" style="--turn:' + nt.color + '"><span class="turn-arrow">' + arrowSvg(nt.arrow) + '</span><span class="turn-text"><b>' + esc(nt.main) + '</b><small>To ' + esc(S.route.goal.name) + ' \u00b7 tap for all steps</small></span></button>';
+      html += '<button type="button" class="turn is-small" data-act="open-go" style="--turn:' + nt.color + '"><span class="turn-arrow">' + arrowSvg(nt.arrow) + '</span><span class="turn-text"><b>' + esc(nt.main) + '</b><small>' + tr('To {name} \u00b7 tap for all steps', { name: esc(S.route.goal.name) }) + '</small></span></button>';
     }
-    html += '<button type="button" class="k-search" data-act="search"><span class="k-search-icon">' + icon('search', 20) + '</span><span class="k-search-text">Where is…? What’s open…?</span></button>';
+    html += '<button type="button" class="k-search" data-act="search"><span class="k-search-icon">' + icon('search', 20) + '</span><span class="k-search-text">' + tr('Where is…? What’s open…?') + '</span></button>';
     html += '<div class="k-tiles">' + tiles.slice().sort(byOrder).map(function (t) {
       return '<button type="button" class="k-tile' + (t.tone ? ' is-' + t.tone : '') + '" data-tile="' + t.id + '"><span class="k-tile-icon">' + icon(t.icon, 26) + '</span><span class="k-tile-label">' + esc(t.label) + '</span></button>';
     }).join('') + '</div>';
@@ -941,9 +985,9 @@
   function renderGoTab(body) {
     var html = destHtml();
     if (html === null) {
-      body.innerHTML = '<div class="k-empty"><b>Where are you?</b><p>I need to know where you are standing to work out the easy way.</p>' +
-        '<div class="btns"><button class="big" data-act="locate" type="button">Use my location</button>' +
-        '<button class="big ghost" data-act="practice-on" type="button">Practice: I’ll tap the map</button></div></div>';
+      body.innerHTML = '<div class="k-empty"><b>' + tr('Where are you?') + '</b><p>' + tr('I need to know where you are standing to work out the easy way.') + '</p>' +
+        '<div class="btns"><button class="big" data-act="locate" type="button">' + tr('Use my location') + '</button>' +
+        '<button class="big ghost" data-act="practice-on" type="button">' + tr('Practice: I’ll tap the map') + '</button></div></div>';
     } else body.innerHTML = html;
   }
   function renderMoreTab(body) {
@@ -951,10 +995,10 @@
       return '<button type="button" class="row" data-more="' + m.id + '"><span class="k-row-icon">' + icon(m.icon, 22) + '</span><span class="t"><b>' + esc(m.label) + '</b><span>' + esc(m.sub || '') + '</span></span></button>';
     }).join('');
     body.innerHTML = '<div class="rows">' + rows + '</div>' +
-      '<p class="fine">Unofficial. Runs and lifts come from OpenStreetMap volunteers; heights and photos from GSI Japan; lift status from the public Niseko United feed. It can be wrong: follow the signs and ski patrol.</p>';
+      '<p class="fine">' + tr('Unofficial. Runs and lifts come from OpenStreetMap volunteers; heights and photos from GSI Japan; lift status from the public Niseko United feed. It can be wrong: follow the signs and ski patrol.') + '</p>';
   }
   function placeholder(what) {
-    return function (body) { body.innerHTML = '<div class="k-empty"><b>' + what + '</b><p>Coming later today. The map, the easy way, lift status and snow work now.</p></div>'; };
+    return function (body) { body.innerHTML = '<div class="k-empty"><b>' + tr(what) + '</b><p>' + tr('Coming later today. The map, the easy way, lift status and snow work now.') + '</p></div>'; };
   }
 
   /* ---- search: one box for runs, lifts and places */
@@ -962,7 +1006,7 @@
   function buildSearch() {
     var d = S.data, items = [], seen = {};
     d.lifts.forEach(function (l, i) {
-      items.push({ kind: 'lift', name: l.name, sub: l.resort, i: i, lat: l.pts[0][0], lon: l.pts[0][1], key: norm(l.name + l.resort) });
+      items.push({ kind: 'lift', name: l.name, sub: resName(l.resort), i: i, lat: l.pts[0][0], lon: l.pts[0][1], key: norm(l.name + l.resort) });
     });
     d.runs.slice().sort(function (a, b) { return b.len - a.len; }).forEach(function (r) {
       if (!r.name) return;
@@ -970,13 +1014,13 @@
       if (seen[k]) return;
       seen[k] = 1;
       var mid = r.pts[Math.floor(r.pts.length / 2)];
-      items.push({ kind: 'run', name: r.name, sub: r.resort, diff: r.diff, run: r, lat: mid[0], lon: mid[1], key: norm(r.name + r.resort) });
+      items.push({ kind: 'run', name: r.name, sub: resName(r.resort), diff: r.diff, run: r, lat: mid[0], lon: mid[1], key: norm(r.name + r.resort) });
     });
     d.places.forEach(function (p, i) {
-      items.push({ kind: p.kind, name: p.kind === 'toilets' ? 'Toilets' : p.name, sub: p.kind === 'toilets' ? 'WC' : p.kind === 'firstaid' ? 'Ski patrol' : 'Food', place: i, lat: p.lat, lon: p.lon, key: norm(p.name + p.kind) });
+      items.push({ kind: p.kind, name: placeName(p), sub: p.kind === 'toilets' ? tr('WC') : p.kind === 'firstaid' ? tr('Ski patrol') : tr('Food'), place: i, lat: p.lat, lon: p.lon, key: norm(p.name + p.kind) });
     });
     ((S.scene && S.scene.pois) || []).forEach(function (p) {
-      items.push({ kind: p.k, name: p.n, sub: p.k === 'stay' ? 'Place to stay' : p.k === 'food' ? 'Food' : 'Shop', lat: p.p[1], lon: p.p[0], key: norm(p.n) });
+      items.push({ kind: p.k, name: p.n, sub: p.k === 'stay' ? tr('Place to stay') : p.k === 'food' ? tr('Food') : tr('Shop'), lat: p.p[1], lon: p.p[0], key: norm(p.n) });
     });
     searchItems = items;
   }
@@ -999,20 +1043,20 @@
   }
   function searchHtml(q) {
     var rows = searchRows(q);
-    if (!rows.length) return '<div class="k-empty"><b>Nothing found</b><p>Try part of a name, like “fam” for Family.</p></div>';
+    if (!rows.length) return '<div class="k-empty"><b>' + tr('Nothing found') + '</b><p>' + tr('Try part of a name, like “fam” for Family.') + '</p></div>';
     S.hits = rows;
     return rows.map(function (it, n) {
       var lead = it.kind === 'run' ? '<i class="sw d' + it.diff + '"></i>' : it.kind === 'lift' ? '<i class="sw lift"></i>' : '<span class="k-row-icon">' + icon(it.kind === 'toilets' ? 'wc' : it.kind === 'firstaid' ? 'firstaid' : it.kind === 'stay' ? 'stay' : it.kind === 'shop' ? 'shop' : 'food', 20) + '</span>';
       var sub = it.sub;
-      if (it.kind === 'run') sub = DIFF[it.diff] + ' run · ' + it.sub;
-      if (it.kind === 'lift') { var st = S.data.lifts[it.i]._state; sub = (st && st.text ? st.text + ' · ' : 'Lift · ') + it.sub; }
+      if (it.kind === 'run') sub = runWord(it.diff) + ' · ' + it.sub;
+      if (it.kind === 'lift') { var st = S.data.lifts[it.i]._state; sub = (st && st.text ? st.text + ' · ' : tr('Lift') + ' · ') + it.sub; }
       return '<button type="button" class="row" data-hit="' + n + '">' + lead + '<span class="t"><b>' + esc(it.name) + '</b><span>' + esc(sub) + '</span></span><span class="m">' + metres(it.d) + '</span></button>';
     }).join('');
   }
   function showSearch(q) {
-    var chips = [['all', 'All'], ['open', 'Open lifts'], ['lift', 'Lifts'], ['green', 'Green runs'], ['food', 'Food'], ['toilets', 'Toilets'], ['stay', 'Stay']];
-    var body = sheet(head('Search') +
-      '<div class="k-search is-input"><span class="k-search-icon">' + icon('search', 20) + '</span><input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Where is…? What’s open…?" value="' + esc(q || '') + '"></div>' +
+    var chips = [['all', trAs('All (search filter)', 'All')], ['open', tr('Open lifts')], ['lift', trAs('Lifts (search filter)', 'Lifts')], ['green', tr('Green runs')], ['food', tr('Food')], ['toilets', tr('Toilets')], ['stay', tr('Stay')]];
+    var body = sheet(head(tr('Search')) +
+      '<div class="k-search is-input"><span class="k-search-icon">' + icon('search', 20) + '</span><input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="' + esc(tr('Where is…? What’s open…?')) + '" value="' + esc(q || '') + '"></div>' +
       '<div class="k-chips" id="q-chips">' + chips.map(function (c) { return '<button type="button" class="k-chip is-filter' + (c[0] === searchFilter ? ' is-on' : '') + '" data-filter="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
       '<div class="rows" id="q-rows">' + searchHtml(q || '') + '</div>', 'search');
     var input = body.querySelector('#q');
@@ -1022,18 +1066,18 @@
 
   /* ---- lift board: every lift and whether it is running */
   function showLifts() {
-    var d = S.data, order = ['Grand Hirafu', 'Hanazono', 'Niseko Village', 'Annupuri'], html = head('Lifts');
+    var d = S.data, order = ['Grand Hirafu', 'Hanazono', 'Niseko Village', 'Annupuri'], html = head(trAs('Lifts (lift status board)', 'Lifts'));
     html += '<p class="sub">' + liveLine() + '</p>';
     order.forEach(function (res) {
       var rows = '';
       d.lifts.forEach(function (l, i) {
         if (l.resort !== res) return;
         var st = l._state || { code: 'unknown', text: '' }, tw = topWarning(i);
-        var chip = st.code === 'open' ? '<i class="k-chip is-open">Running</i>' : st.code === 'wait' ? '<i class="k-chip">Standby</i>' : st.code === 'night' ? '<i class="k-chip">Closed for the day</i>' : st.code === 'unknown' ? '<i class="k-chip">No status</i>' : '<i class="k-chip is-closed">' + (st.code === 'off' ? 'Not running' : 'Closed') + '</i>';
-        var sub = (st.code === 'open' || st.code === 'night' || st.code === 'wait' ? st.text : st.note || st.text || 'Check the lift boards') + (tw && l._state && st.code !== 'off' ? ' · no easy way down from the top' : '');
+        var chip = st.code === 'open' ? '<i class="k-chip is-open">' + tr('Running') + '</i>' : st.code === 'wait' ? '<i class="k-chip">' + tr('Standby') + '</i>' : st.code === 'night' ? '<i class="k-chip">' + tr('Closed for the day') + '</i>' : st.code === 'unknown' ? '<i class="k-chip">' + tr('No status') + '</i>' : '<i class="k-chip is-closed">' + (st.code === 'off' ? tr('Not running') : tr('Closed')) + '</i>';
+        var sub = (st.code === 'open' || st.code === 'night' || st.code === 'wait' ? st.text : st.note || st.text || tr('Check the lift boards')) + (tw && l._state && st.code !== 'off' ? ' · ' + tr('no easy way down from the top') : '');
         rows += '<button type="button" class="row' + (tw ? ' bad' : '') + '" data-liftinfo="' + i + '"><span class="k-row-icon">' + icon(l.type === 'gondola' || l.type === 'mixed_lift' ? 'gondola' : 'chairlift', 22) + '</span><span class="t"><b>' + esc(l.name) + '</b><span>' + esc(sub) + '</span></span><span class="m">' + chip + '</span></button>';
       });
-      html += '<h3>' + res + '</h3><div class="rows">' + rows + '</div>';
+      html += '<h3>' + resName(res) + '</h3><div class="rows">' + rows + '</div>';
     });
     sheet(html, 'lifts');
   }
@@ -1041,16 +1085,16 @@
   /* ---- nearest food, toilets, ski patrol */
   function showNearby(kind) {
     var d = S.data, here = S.pos || (function () { var c = map.getCenter(); return { lat: c.lat, lon: c.lng }; })();
-    var title = kind === 'food' ? 'Food nearby' : kind === 'toilets' ? 'Toilets nearby' : 'Ski patrol';
+    var title = kind === 'food' ? tr('Food nearby') : kind === 'toilets' ? tr('Toilets nearby') : tr('Ski patrol');
     var list = d.places.map(function (p, i) { return { p: p, i: i, dist: R.dist(here.lat, here.lon, p.lat, p.lon) }; })
       .filter(function (x) { return x.p.kind === kind; }).sort(function (a, b) { return a.dist - b.dist; }).slice(0, 12);
     var html = head(title);
-    if (kind === 'firstaid') html += '<p class="verdict bad">Emergency: call 119 (ambulance in Japan). Any lift attendant can also call ski patrol for you.</p>';
-    html += '<p class="sub">' + (S.pos ? 'Nearest to you first.' : 'Nearest to the middle of the map first.') + ' Tap one for the way there.</p><div class="rows">' +
+    if (kind === 'firstaid') html += '<p class="verdict bad">' + tr('Emergency: call 119 (ambulance in Japan). Any lift attendant can also call ski patrol for you.') + '</p>';
+    html += '<p class="sub">' + (S.pos ? tr('Nearest to you first. Tap one for the way there.') : tr('Nearest to the middle of the map first. Tap one for the way there.')) + '</p><div class="rows">' +
       (list.length ? list.map(function (x) {
-        return '<button type="button" class="row" data-place="' + x.i + '"><span class="k-row-icon">' + icon(kind === 'toilets' ? 'wc' : kind === 'firstaid' ? 'firstaid' : 'food', 22) + '</span><span class="t"><b>' + esc(x.p.kind === 'toilets' ? 'Toilets' : x.p.name) + '</b><span>' + esc(x.p.note || (x.p.ele + ' m up')) + '</span></span><span class="m">' + metres(x.dist) + '<span>straight line</span></span></button>';
-      }).join('') : '<p class="sub">None marked on the map near here.</p>') + '</div>';
-    if (kind === 'firstaid') html += '<p class="fine">Patrol huts are placed from the resort’s own trail map, at the lift stations it names. Positions are approximate.</p>';
+        return '<button type="button" class="row" data-place="' + x.i + '"><span class="k-row-icon">' + icon(kind === 'toilets' ? 'wc' : kind === 'firstaid' ? 'firstaid' : 'food', 22) + '</span><span class="t"><b>' + esc(placeName(x.p)) + '</b><span>' + esc(x.p.note || tr('{ele} m up', { ele: x.p.ele })) + '</span></span><span class="m">' + metres(x.dist) + '<span>' + tr('straight line') + '</span></span></button>';
+      }).join('') : '<p class="sub">' + tr('None marked on the map near here.') + '</p>') + '</div>';
+    if (kind === 'firstaid') html += '<p class="fine">' + tr('Patrol huts are placed from the resort’s own trail map, at the lift stations it names. Positions are approximate.') + '</p>';
     sheet(html, 'nearby');
   }
 
@@ -1060,16 +1104,25 @@
     if (n) n.style.transform = 'rotate(' + (-map.getBearing()).toFixed(0) + 'deg)';
   }
   function drawGps() {
-    var g = $('gps'), p = S.pos, cls = 'none', text = 'No GPS';
-    if (p && p.source === 'pretend') { cls = 'good'; text = 'Practice'; }
+    var g = $('gps'), p = S.pos, cls = 'none', text = tr('No GPS');
+    if (p && p.source === 'pretend') { cls = 'good'; text = tr('Practice'); }
     else if (p) { cls = p.acc <= 15 ? 'good' : p.acc <= 40 ? 'ok' : 'weak'; text = 'GPS'; }
-    else if (S.watch != null && !S.gpsFail) text = 'Finding…';
+    else if (S.watch != null && !S.gpsFail) text = tr('Finding…');
     g.className = 'gps ' + cls;
     g.querySelector('span').textContent = text;
   }
 
   /* ---- what feature files see */
+  var I18N = window.SkiI18n || { t: function (e, v) { return e; }, lang: function () { return 'en'; }, setLang: function () {}, isZh: function () { return false; } };
+  function setLanguage(l) {
+    if (l === I18N.lang()) return;
+    I18N.setLang(l);
+    try { sessionStorage.setItem('easyway.langSwitch', '1'); } catch (e) { /* fine */ }
+    emit('lang:before', l);
+    location.reload();
+  }
   var Ski = window.Ski = {
+    t: I18N.t, lang: function () { return I18N.lang(); }, setLanguage: setLanguage,
     state: S, store: store, esc: esc, toast: function (t, ms) { toast(t, ms); }, on: on, emit: emit, icon: icon, R: R,
     map: map,
     feature: function (def) {
@@ -1089,11 +1142,11 @@
     setBadge: function (id, on) { tabs.forEach(function (t) { if (t.id === id) t.badge = !!on; }); drawTabs(); },
     fmt: {
       metres: metres,
-      km: function (m) { return (m / 1000).toFixed(m < 10000 ? 1 : 0) + ' km'; },
-      speed: function (mps) { return Math.round((mps || 0) * 3.6) + ' km/h'; },
-      dur: function (ms) { var m = Math.round(ms / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min'; },
+      km: function (m) { return tr('{n} km', { n: (m / 1000).toFixed(m < 10000 ? 1 : 0) }); },
+      speed: function (mps) { return tr('{n} km/h', { n: Math.round((mps || 0) * 3.6) }); },
+      dur: function (ms) { var m = Math.round(ms / 60000); return m < 60 ? tr('{n} min', { n: m }) : tr('{h} h {m} min', { h: Math.floor(m / 60), m: (m % 60 < 10 ? '0' : '') + (m % 60) }); },
       clock: function (ms) { var d = new Date(ms), mm = d.getMinutes(); return d.getHours() + ':' + (mm < 10 ? '0' : '') + mm; },
-      level: function (diff) { return DIFF[diff] || ''; },
+      level: function (diff) { return DIFF[diff] ? tr(DIFF[diff]) : ''; },
       levelColor: function (diff) { return COLOR[diff] || COLOR[2]; }
     },
     mapview: {
@@ -1143,44 +1196,45 @@
   Object.defineProperty(Ski, 'pos', { get: function () { return S.pos; } });
   setInterval(function () { if (document.visibilityState !== 'hidden') emit('tick', Date.now()); }, 1000);
 
-  addTab({ id: 'map', label: 'Map', icon: 'map', order: 10, render: renderMapTab });
-  addTab({ id: 'go', label: 'Go', icon: 'go', order: 20, render: renderGoTab });
-  addTab({ id: 'record', label: 'Record', icon: 'record', order: 30, render: placeholder('Record your day') });
-  addTab({ id: 'friends', label: 'Friends', icon: 'friends', order: 40, render: placeholder('Family on the map') });
-  addTab({ id: 'more', label: 'More', icon: 'more', order: 50, render: renderMoreTab });
-  upsert(tiles, { id: 'go', label: 'Easy way', icon: 'go', order: 10, tone: 'primary', run: function () { setTab('go'); } });
-  upsert(tiles, { id: 'lifts', label: 'Lifts', icon: 'gondola', order: 20, run: function () { showLifts(); } });
-  upsert(tiles, { id: 'food', label: 'Food', icon: 'food', order: 40, run: function () { showNearby('food'); } });
-  upsert(tiles, { id: 'wc', label: 'Toilets', icon: 'wc', order: 50, run: function () { showNearby('toilets'); } });
-  upsert(tiles, { id: 'patrol', label: 'Ski patrol', icon: 'firstaid', order: 60, tone: 'alert', run: function () { showNearby('firstaid'); } });
-  upsert(moreItems, { id: 'lifts', label: 'Lift status', sub: 'Every lift and whether it is running', icon: 'gondola', order: 10, run: function () { showLifts(); } });
-  upsert(moreItems, { id: 'look', label: 'Map look', sub: 'Flat or 3D, trail map, satellite, street map', icon: 'layers', order: 60, run: function () { showLook(); } });
-  upsert(moreItems, { id: 'key', label: 'What the map shows', sub: 'Colours, dots and symbols', icon: 'info', order: 70, run: function () { showKey(); } });
-  upsert(moreItems, { id: 'settings', label: 'Settings', sub: 'Your level, skis or board, practice mode', icon: 'settings', order: 80, run: function () { showSettings(); } });
-  upsert(moreItems, { id: 'older', label: 'Earlier versions', sub: 'The 3D version and the first flat map', icon: 'clock', order: 95, run: function () {
-    sheet(head('Earlier versions') + '<div class="rows"><a class="row" href="v2/"><span class="t"><b>3D trail map</b><span>The tilted version from the first night</span></span></a><a class="row" href="classic/"><span class="t"><b>First flat map</b><span>The very first version: simplest, lightest</span></span></a></div>', 'older');
+  addTab({ id: 'map', label: tr('Map'), icon: 'map', order: 10, render: renderMapTab });
+  addTab({ id: 'go', label: tr('Go'), icon: 'go', order: 20, render: renderGoTab });
+  addTab({ id: 'record', label: tr('Record'), icon: 'record', order: 30, render: placeholder('Record your day') });
+  addTab({ id: 'friends', label: tr('Friends'), icon: 'friends', order: 40, render: placeholder('Family on the map') });
+  addTab({ id: 'more', label: tr('More'), icon: 'more', order: 50, render: renderMoreTab });
+  upsert(tiles, { id: 'go', label: tr('Easy way'), icon: 'go', order: 10, tone: 'primary', run: function () { setTab('go'); } });
+  upsert(tiles, { id: 'lifts', label: trAs('Lifts (lift status board)', 'Lifts'), icon: 'gondola', order: 20, run: function () { showLifts(); } });
+  upsert(tiles, { id: 'food', label: tr('Food'), icon: 'food', order: 40, run: function () { showNearby('food'); } });
+  upsert(tiles, { id: 'wc', label: tr('Toilets'), icon: 'wc', order: 50, run: function () { showNearby('toilets'); } });
+  upsert(tiles, { id: 'patrol', label: tr('Ski patrol'), icon: 'firstaid', order: 60, tone: 'alert', run: function () { showNearby('firstaid'); } });
+  upsert(moreItems, { id: 'lifts', label: tr('Lift status'), sub: tr('Every lift and whether it is running'), icon: 'gondola', order: 10, run: function () { showLifts(); } });
+  upsert(moreItems, { id: 'look', label: tr('Map look'), sub: tr('Flat or 3D, trail map, satellite, street map'), icon: 'layers', order: 60, run: function () { showLook(); } });
+  upsert(moreItems, { id: 'key', label: tr('What the map shows'), sub: tr('Colours, dots and symbols'), icon: 'info', order: 70, run: function () { showKey(); } });
+  upsert(moreItems, { id: 'lang', label: I18N.lang() === 'zh' ? '语言 Language' : 'Language 语言', sub: I18N.lang() === 'zh' ? '中文。点此改为 English' : 'English. Tap for 中文', icon: 'info', order: 75, run: function () { setLanguage(I18N.lang() === 'zh' ? 'en' : 'zh'); } });
+  upsert(moreItems, { id: 'settings', label: tr('Settings'), sub: tr('Your level, skis or board, practice mode'), icon: 'settings', order: 80, run: function () { showSettings(); } });
+  upsert(moreItems, { id: 'older', label: tr('Earlier versions'), sub: tr('The 3D version and the first flat map'), icon: 'clock', order: 95, run: function () {
+    sheet(head(tr('Earlier versions')) + '<div class="rows"><a class="row" href="v2/"><span class="t"><b>' + tr('3D trail map') + '</b><span>' + tr('The tilted version from the first night') + '</span></span></a><a class="row" href="classic/"><span class="t"><b>' + tr('First flat map') + '</b><span>' + tr('The very first version: simplest, lightest') + '</span></span></a></div>', 'older');
   } });
 
   function needLocation() {
-    sheet(head('Where are you?') +
-      '<p class="sub">I need to know where you are standing to work out the way.</p>' +
-      '<div class="btns"><button class="big" data-act="locate" type="button">Use my location</button>' +
-      '<button class="big ghost" data-act="practice-on" type="button">Practice: I’ll tap the map</button></div>', 'need');
+    sheet(head(tr('Where are you?')) +
+      '<p class="sub">' + tr('I need to know where you are standing to work out the way.') + '</p>' +
+      '<div class="btns"><button class="big" data-act="locate" type="button">' + tr('Use my location') + '</button>' +
+      '<button class="big ghost" data-act="practice-on" type="button">' + tr('Practice: I’ll tap the map') + '</button></div>', 'need');
   }
 
   function stepText(s) {
     if (s.kind === 'run') {
-      var turn = s.turn && s.turn !== 'straight' ? 'Turn ' + s.turn + ' onto ' : s.turn === 'straight' ? 'Carry on along ' : 'Ski down ';
+      var turn = s.turn && s.turn !== 'straight' ? 'Turn ' + s.turn + ' onto {name}' : s.turn === 'straight' ? 'Carry on along {name}' : 'Ski down {name}';
       var notes = [];
       var rr = s.run != null ? S.data.runs[s.run] : null;
-      if (s.above) notes.push('<span class="w">' + DIFF[s.diff] + ' run: above your level</span>');
-      if (rr && rr.liveClosed) notes.push('<span class="w">The resort feed says this run is closed right now</span>');
-      if (s.flat >= 60) notes.push('<span' + (S.ride === 'board' ? ' class="w"' : '') + '>About ' + metres(s.flat) + ' is flat' + (S.ride === 'board' ? ': keep your speed up' : '') + '</span>');
-      return { t: turn + '<b>' + esc(s.name) + '</b> <i class="tag d' + s.diff + '">' + DIFF[s.diff].toUpperCase() + '</i>' + notes.join(''), m: metres(s.len) };
+      if (s.above) notes.push('<span class="w">' + tr(DIFF_RUN[s.diff] + ': above your level') + '</span>');
+      if (rr && rr.liveClosed) notes.push('<span class="w">' + tr('The resort feed says this run is closed right now') + '</span>');
+      if (s.flat >= 60) notes.push('<span' + (S.ride === 'board' ? ' class="w"' : '') + '>' + tr(S.ride === 'board' ? 'About {dist} is flat: keep your speed up' : 'About {dist} is flat', { dist: metres(s.flat) }) + '</span>');
+      return { t: tr(turn, { name: '<b>' + esc(trailName(s.name)) + '</b>' }) + ' <i class="tag d' + s.diff + '">' + diffTag(s.diff) + '</i>' + notes.join(''), m: metres(s.len) };
     }
-    if (s.kind === 'up') return { t: 'Ride <b>' + esc(s.name) + '</b> up <i class="tag lift">LIFT</i>', m: Math.round(s.seconds / 60) + ' min' };
-    if (s.kind === 'down') return { t: 'Ride <b>' + esc(s.name) + '</b> down <i class="tag lift">LIFT</i><span>No easy run from here, so take the gondola down</span>', m: Math.round(s.seconds / 60) + ' min' };
-    return { t: 'Walk or slide across', m: metres(s.len) };
+    if (s.kind === 'up') return { t: tr('Ride {name} up', { name: '<b>' + esc(s.name) + '</b>' }) + ' <i class="tag lift">' + tr('LIFT') + '</i>', m: tr('{n} min', { n: Math.round(s.seconds / 60) }) };
+    if (s.kind === 'down') return { t: tr('Ride {name} down', { name: '<b>' + esc(s.name) + '</b>' }) + ' <i class="tag lift">' + tr('LIFT') + '</i><span>' + tr('No easy run from here, so take the gondola down') + '</span>', m: tr('{n} min', { n: Math.round(s.seconds / 60) }) };
+    return { t: tr('Walk or slide across'), m: metres(s.len) };
   }
 
   var ARROWS = {
@@ -1194,66 +1248,70 @@
   function arrowSvg(kind) {
     return '<svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ARROWS[kind] || ARROWS.straight) + '</svg>';
   }
-  function plainStep(s) {
-    if (s.kind === 'run') return 'ski ' + s.name;
-    if (s.kind === 'up') return 'ride ' + s.name + ' up';
-    if (s.kind === 'down') return 'ride ' + s.name + ' down';
-    return 'walk across';
+  function thenStep(s) {
+    if (s.kind === 'run') return tr('Then ski {name}', { name: trailName(s.name) });
+    if (s.kind === 'up') return tr('Then ride {name} up', { name: s.name });
+    if (s.kind === 'down') return tr('Then ride {name} down', { name: s.name });
+    return tr('Then walk across');
   }
   /* What to do next, in one line, with how far away it is when we know where you are. */
   function nextTurn(r) {
     var steps = r.plan.steps, cur = steps[r.step] || steps[0], nxt = steps[r.step + 1];
-    var inM = S.pos && r.left != null && cur.kind !== 'up' && cur.kind !== 'down' ? 'In ' + metres(r.left) + ', ' : '';
-    function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
-    if (cur.kind === 'up' || cur.kind === 'down') {
-      return { arrow: 'lift', color: LIFT_COLOR, main: 'Ride ' + cur.name + (cur.kind === 'up' ? ' up' : ' down'), sub: nxt ? 'Then ' + plainStep(nxt) : 'Then you are there' };
+    var hasIn = S.pos && r.left != null && cur.kind !== 'up' && cur.kind !== 'down';
+    // one whole sentence per case, with or without 'In 120 m, ' in front
+    function say(rest, vars) {
+      vars.dist = metres(r.left);
+      return tr(hasIn ? 'In {dist}, ' + rest : rest.charAt(0).toUpperCase() + rest.slice(1), vars);
     }
-    var now = cur.kind === 'run' ? 'Now on ' + cur.name : 'Now walking across';
-    if (!nxt) return { arrow: 'arrive', color: '#1667e0', main: cap(inM + 'you arrive at ' + r.goal.name), sub: now };
+    if (cur.kind === 'up' || cur.kind === 'down') {
+      return { arrow: 'lift', color: LIFT_COLOR, main: tr(cur.kind === 'up' ? 'Ride {name} up' : 'Ride {name} down', { name: cur.name }), sub: nxt ? thenStep(nxt) : tr('Then you are there') };
+    }
+    var now = cur.kind === 'run' ? tr('Now on {name}', { name: trailName(cur.name) }) : tr('Now walking across');
+    if (!nxt) return { arrow: 'arrive', color: '#1667e0', main: say('you arrive at {name}', { name: r.goal.name }), sub: now };
     if (nxt.kind === 'run') {
       var t = nxt.turn || '', dir = t.indexOf('left') >= 0 ? 'left' : t.indexOf('right') >= 0 ? 'right' : 'straight';
-      var verb = dir === 'straight' ? 'carry on along ' : 'turn ' + t + ' onto ';
-      return { arrow: dir, color: COLOR[nxt.diff], warn: nxt.above, main: cap(inM + verb + nxt.name), sub: now };
+      var verb = dir === 'straight' ? 'carry on along {name}' : 'turn ' + t + ' onto {name}';
+      return { arrow: dir, color: COLOR[nxt.diff], warn: nxt.above, main: say(verb, { name: trailName(nxt.name) }), sub: now };
     }
-    if (nxt.kind === 'walk') return { arrow: 'walk', color: '#5b6b85', main: cap(inM + 'walk across'), sub: now };
-    return { arrow: 'lift', color: LIFT_COLOR, main: cap(inM + 'get on ' + nxt.name), sub: now };
+    if (nxt.kind === 'walk') return { arrow: 'walk', color: '#5b6b85', main: say('walk across', {}), sub: now };
+    return { arrow: 'lift', color: LIFT_COLOR, main: say('get on {name}', { name: nxt.name }), sub: now };
   }
   function turnHtml(r) {
     var t = nextTurn(r);
     return '<div class="turn' + (t.warn ? ' is-warn' : '') + '" style="--turn:' + t.color + '"><span class="turn-arrow">' + arrowSvg(t.arrow) + '</span>' +
-      '<span class="turn-text"><b>' + esc(t.main) + '</b><small>' + esc(t.sub) + (t.warn ? ' · above your level' : '') + '</small></span></div>';
+      '<span class="turn-text"><b>' + esc(t.main) + '</b><small>' + esc(t.sub) + (t.warn ? ' · ' + tr('above your level') : '') + '</small></span></div>';
   }
 
   function verdict(plan) {
     if (!plan.clean) {
       var bad = plan.steps.filter(function (s) { return s.above; });
       var worst = Math.max.apply(null, bad.map(function (s) { return s.diff; }));
-      return '<p class="verdict bad">No ' + LEVEL_NAME[S.level].toLowerCase() + ' way from here. This uses ' + bad.length + ' harder ' +
-        (bad.length === 1 ? 'run' : 'runs') + ' (' + DIFF[worst].toLowerCase() + '). Think about a different lift, or ask ski patrol.</p>';
+      return '<p class="verdict bad">' + tr(bad.length === 1 ? 'No {level} way from here. This uses 1 harder run ({worst}). Think about a different lift, or ask ski patrol.'
+        : 'No {level} way from here. This uses {n} harder runs ({worst}). Think about a different lift, or ask ski patrol.', { level: levelLow(), n: bad.length, worst: diffLow(worst) }) + '</p>';
     }
-    if (plan.rideDown) return '<p class="verdict note">' + LEVEL_NAME[S.level] + ', but only by riding a gondola down part of the way.</p>';
-    return '<p class="verdict good">' + (S.level === 0 ? 'Green runs all the way.' : S.level === 1 ? 'Green and red runs only.' : 'Way found.') + '</p>';
+    if (plan.rideDown) return '<p class="verdict note">' + tr('{level}, but only by riding a gondola down part of the way.', { level: tr(LEVEL_NAME[S.level]) }) + '</p>';
+    return '<p class="verdict good">' + tr(S.level === 0 ? 'Green runs all the way.' : S.level === 1 ? 'Green and red runs only.' : 'Way found.') + '</p>';
   }
 
   function showRoute() {
     var r = S.route, plan = r.plan, html;
-    var title = 'To ' + esc(r.goal.name);
+    var title = tr('To {name}', { name: esc(r.goal.name) });
     var list = '';
     plan.steps.forEach(function (s, i) {
       if (S.small && (i < r.step || i > r.step + 1)) return;
       var x = stepText(s), cls = (i === r.step && S.pos ? 'now' : i < r.step ? 'done' : '') + (s.above ? ' above' : '');
-      var left = i === r.step && S.pos && r.left != null && s.kind !== 'up' && s.kind !== 'down' ? metres(r.left) + ' left' : x.m;
+      var left = i === r.step && S.pos && r.left != null && s.kind !== 'up' && s.kind !== 'down' ? tr('{dist} left', { dist: metres(r.left) }) : x.m;
       list += '<li class="' + cls + '"><span class="n">' + (i + 1) + '</span><span class="t">' + x.t + '</span><span class="m">' + left + '</span></li>';
     });
-    html = '<div class="head"><h2>' + title + '</h2><button class="x" data-act="end" type="button">End</button></div>' +
+    html = '<div class="head"><h2>' + title + '</h2><button class="x" data-act="end" type="button">' + tr('End') + '</button></div>' +
       turnHtml(r) +
-      '<p class="sub">About ' + plan.minutes + ' min · ' + metres(plan.skiMetres) + ' of skiing · ' + (plan.steps.length === 1 ? '1 step' : plan.steps.length + ' steps') +
-      (r.walkIn ? ' · starts ' + metres(r.walkIn) + ' from you' : '') + '</p>' +
+      '<p class="sub">' + tr('About {n} min', { n: plan.minutes }) + ' · ' + tr('{dist} of skiing', { dist: metres(plan.skiMetres) }) + ' · ' + (plan.steps.length === 1 ? tr('1 step') : tr('{n} steps', { n: plan.steps.length })) +
+      (r.walkIn ? ' · ' + tr('starts {dist} from you', { dist: metres(r.walkIn) }) : '') + '</p>' +
       verdict(plan) +
-      (r.goal.lift != null && topWarning(r.goal.lift) ? '<p class="verdict bad">Careful: ' + topWarning(r.goal.lift).toLowerCase() + '. Getting to this lift is fine; riding it is not.</p>' : '') +
+      (r.goal.lift != null && topWarning(r.goal.lift) ? '<p class="verdict bad">' + tr('Careful: {warning}. Getting to this lift is fine; riding it is not.', { warning: topWarning(r.goal.lift).toLowerCase() }) + '</p>' : '') +
       '<ol class="steps">' + list + '</ol>' +
-      '<div class="btns" style="margin-top:8px"><button class="big ghost" data-act="toggle-small" type="button">' + (S.small ? 'Show all steps' : 'Show less') + '</button>' +
-      '<button class="big ghost" data-act="fit" type="button">See whole way</button></div>';
+      '<div class="btns" style="margin-top:8px"><button class="big ghost" data-act="toggle-small" type="button">' + (S.small ? tr('Show all steps') : tr('Show less')) + '</button>' +
+      '<button class="big ghost" data-act="fit" type="button">' + tr('See whole way') + '</button></div>';
     var keep = $('sheet-body').scrollTop;
     sheet(html, 'route');
     $('sheet-body').scrollTop = keep;
@@ -1278,40 +1336,40 @@
     good.sort(byTime); hard.sort(byTime); trap.sort(byTime);
     function row(x, bad, isTrap) {
       var p = x.plan, l = x.lift, here = p && !p.steps.length;
-      var via = here ? 'You are at this lift' : p ? p.steps.filter(function (s) { return s.kind !== 'walk'; }).slice(0, 3).map(function (s) {
-        return s.kind === 'run' ? s.name : (s.kind === 'up' ? '↑ ' : '↓ ') + s.name;
-      }).join(', ') : '';
-      var sub = bad ? 'Needs a harder run: ' + p.steps.filter(function (s) { return s.above; }).map(function (s) { return s.name + ' (' + DIFF[s.diff].toLowerCase() + ')'; }).slice(0, 2).join(', ')
-        : (p && p.rideDown ? 'Includes a gondola ride down · ' : '') + 'via ' + via;
+      var via = here ? tr('You are at this lift') : p ? p.steps.filter(function (s) { return s.kind !== 'walk'; }).slice(0, 3).map(function (s) {
+        return s.kind === 'run' ? trailName(s.name) : (s.kind === 'up' ? '↑ ' : '↓ ') + s.name;
+      }).join(LIST_SEP) : '';
+      var sub = bad ? tr('Needs a harder run: {list}', { list: p.steps.filter(function (s) { return s.above; }).map(function (s) { return tr('{name} ({level})', { name: trailName(s.name), level: diffLow(s.diff) }); }).slice(0, 2).join(LIST_SEP) })
+        : (p && p.rideDown ? tr('Includes a gondola ride down') + ' · ' : '') + tr('via {list}', { list: via });
       if (here) sub = via;
       if (isTrap) { sub = topWarning(x.i); bad = true; }
       else if (!bad && l._state && (l._state.code === 'open' || l._state.code === 'night' || l._state.code === 'wait')) sub += ' · ' + l._state.text;
       return '<button class="row' + (bad ? ' bad' : '') + '" data-lift="' + x.i + '" type="button"><i class="sw lift"></i><span class="t"><b>' + esc(l.name) + '</b><span>' + esc(sub) + '</span></span>' +
-        '<span class="m">' + (here ? '' : p.minutes + ' min') + '<span>' + esc(l.resort) + '</span></span></button>';
+        '<span class="m">' + (here ? '' : tr('{n} min', { n: p.minutes })) + '<span>' + esc(resName(l.resort)) + '</span></span></button>';
     }
-    var html = '<div class="head"><h2>Easy way to…</h2></div><p class="sub">From where you are' + (S.pos.source === 'pretend' ? ' (practice spot)' : '') + ', showing ' + LEVEL_NAME[S.level].toLowerCase() + '. You can also tap any spot on the map.</p>';
-    if (S.home) html += '<div class="rows"><button class="row" data-act="go-home" type="button"><i class="sw" style="background:#8a5a14"></i><span class="t"><b>Back to my lodge</b><span>The spot you saved</span></span></button></div>';
-    html += '<h3>Lifts you can reach (' + LEVEL_NAME[S.level].toLowerCase() + ')</h3><div class="rows">' +
-      (good.length ? good.map(function (x) { return row(x, false); }).join('') : '<p class="verdict bad">No lift can be reached within your level from here.</p>') + '</div>';
-    if (trap.length) html += '<h3>Don’t ride these: no easy way down from the top</h3><div class="rows">' + trap.map(function (x) { return row(x, false, true); }).join('') + '</div>';
-    if (hard.length) html += '<h3>Only by a harder run</h3><div class="rows">' + hard.map(function (x) { return row(x, true); }).join('') + '</div>';
+    var html = '<div class="head"><h2>' + tr('Easy way to…') + '</h2></div><p class="sub">' + tr(S.pos.source === 'pretend' ? 'From where you are (practice spot), showing {level}. You can also tap any spot on the map.' : 'From where you are, showing {level}. You can also tap any spot on the map.', { level: levelLow() }) + '</p>';
+    if (S.home) html += '<div class="rows"><button class="row" data-act="go-home" type="button"><i class="sw" style="background:#8a5a14"></i><span class="t"><b>' + tr('Back to my lodge') + '</b><span>' + tr('The spot you saved') + '</span></span></button></div>';
+    html += '<h3>' + tr('Lifts you can reach ({level})', { level: levelLow() }) + '</h3><div class="rows">' +
+      (good.length ? good.map(function (x) { return row(x, false); }).join('') : '<p class="verdict bad">' + tr('No lift can be reached within your level from here.') + '</p>') + '</div>';
+    if (trap.length) html += '<h3>' + tr('Don’t ride these: no easy way down from the top') + '</h3><div class="rows">' + trap.map(function (x) { return row(x, false, true); }).join('') + '</div>';
+    if (hard.length) html += '<h3>' + tr('Only by a harder run') + '</h3><div class="rows">' + hard.map(function (x) { return row(x, true); }).join('') + '</div>';
     var eats = d.places.filter(function (p) { return p.kind === 'food' || p.kind === 'toilets'; }).map(function (p) {
       return { p: p, dist: R.dist(S.pos.lat, S.pos.lon, p.lat, p.lon) };
     }).sort(function (a, b) { return a.dist - b.dist; }).slice(0, 8);
     if (eats.length) {
-      html += '<h3>Food and toilets nearby</h3><div class="rows">' + eats.map(function (x) {
-        return '<button class="row" data-place="' + d.places.indexOf(x.p) + '" type="button"><span class="t"><b>' + esc(x.p.kind === 'toilets' ? 'Toilets' : x.p.name) + '</b><span>' +
-          (x.p.kind === 'food' ? 'Food' : 'WC') + ' · ' + x.p.ele + ' m up</span></span><span class="m">' + metres(x.dist) + '<span>straight line</span></span></button>';
+      html += '<h3>' + tr('Food and toilets nearby') + '</h3><div class="rows">' + eats.map(function (x) {
+        return '<button class="row" data-place="' + d.places.indexOf(x.p) + '" type="button"><span class="t"><b>' + esc(x.p.kind === 'toilets' ? tr('Toilets') : x.p.name) + '</b><span>' +
+          (x.p.kind === 'food' ? tr('Food') : tr('WC')) + ' · ' + tr('{ele} m up', { ele: x.p.ele }) + '</span></span><span class="m">' + metres(x.dist) + '<span>' + tr('straight line') + '</span></span></button>';
       }).join('') + '</div>';
     }
     if (off.length) {
-      html += '<h3>Not running now</h3><div class="rows">' + off.map(function (x) {
+      html += '<h3>' + tr('Not running now') + '</h3><div class="rows">' + off.map(function (x) {
         var stt = x.lift._state || {};
-        return '<button class="row dim" data-liftinfo="' + x.i + '" type="button"><i class="sw lift"></i><span class="t"><b>' + esc(x.lift.name) + '</b><span>' + esc((stt.text || '') + (stt.note ? ': ' + stt.note : '')) + '</span></span><span class="m"><span>' + esc(x.lift.resort) + '</span></span></button>';
+        return '<button class="row dim" data-liftinfo="' + x.i + '" type="button"><i class="sw lift"></i><span class="t"><b>' + esc(x.lift.name) + '</b><span>' + esc(stt.note ? tr('{status}: {note}', { status: stt.text || '', note: stt.note }) : (stt.text || '')) + '</span></span><span class="m"><span>' + esc(resName(x.lift.resort)) + '</span></span></button>';
       }).join('') + '</div>';
     }
     html += '<p class="fine">' + liveLine() + '</p>';
-    if (none.length) html += '<p class="fine">No way at all to: ' + none.map(function (x) { return esc(x.lift.name); }).join(', ') + '.</p>';
+    if (none.length) html += '<p class="fine">' + tr('No way at all to: {list}.', { list: none.map(function (x) { return esc(x.lift.name); }).join(LIST_SEP) }) + '</p>';
     return html;
   }
 
@@ -1323,16 +1381,16 @@
   function liftLive(l) {
     var st = l._state || { code: 'unknown' };
     if (l.resort === 'Moiwa') return '';
-    if (st.code === 'unknown') return '<p class="verdict note">No live status for this lift right now. Check the lift boards.</p>';
+    if (st.code === 'unknown') return '<p class="verdict note">' + tr('No live status for this lift right now. Check the lift boards.') + '</p>';
     var cls = st.code === 'open' ? 'good' : st.code === 'night' || st.code === 'wait' ? 'note' : 'bad';
-    return '<p class="verdict ' + cls + '">' + esc(st.text) + (st.note ? '. ' + esc(st.note) : '') + '</p>';
+    return '<p class="verdict ' + cls + '">' + (st.note ? tr('{status}. {note}', { status: esc(st.text), note: esc(st.note) }) : esc(st.text)) + '</p>';
   }
   function runNotes(r) {
     var html = '';
-    if (r.liveHard) html += '<p class="verdict bad">Resort note today: “' + esc(r.live.comment) + '”. Treated as black.</p>';
-    if (r.liveClosed) html += '<p class="verdict bad">The resort feed says this run is closed right now.</p>';
-    else if (r.live && r.live.status === 'OPEN') html += '<p class="verdict good">Open' + (r.live.comment && !r.liveHard ? ' · ' + esc(r.live.comment) : '') + '</p>';
-    if (r.note) html += '<p class="fine" style="margin:0 2px 8px">' + esc(r.note) + '</p>';
+    if (r.liveHard) html += '<p class="verdict bad">' + tr('Resort note today: “{comment}”. Treated as black.', { comment: esc(feedNote(r.live.comment)) }) + '</p>';
+    if (r.liveClosed) html += '<p class="verdict bad">' + tr('The resort feed says this run is closed right now.') + '</p>';
+    else if (r.live && r.live.status === 'OPEN') html += '<p class="verdict good">' + tr('Open') + (r.live.comment && !r.liveHard ? ' · ' + esc(feedNote(r.live.comment)) : '') + '</p>';
+    if (r.note) html += '<p class="fine" style="margin:0 2px 8px">' + esc(tr(r.note)) + '</p>';   // notes written for the app in tools/build_data.py
     return html;
   }
 
@@ -1366,39 +1424,45 @@
     var html, btns = '';
     if (f.kind === 'run') {
       var r = f.run, closed = !!S.closed.runs[r.id];
-      html = head('<i class="tag d' + r.diff + '">' + DIFF[r.diff].toUpperCase() + '</i> ' + esc(r.name || 'Unnamed trail')) +
-        (r.diff > S.level ? '<p class="verdict bad">Above your level (' + LEVEL_NAME[S.level].toLowerCase() + ').</p>' : '') +
+      html = head('<i class="tag d' + r.diff + '">' + diffTag(r.diff) + '</i> ' + esc(r.name || tr('Unnamed trail'))) +
+        (r.diff > S.level ? '<p class="verdict bad">' + tr('Above your level ({level}).', { level: levelLow() }) + '</p>' : '') +
         runNotes(r) +
-        '<div class="facts"><div>Length<b>' + (r.len ? metres(r.len) : '–') + '</b></div><div>Drops<b>' + (r.top != null ? (r.top - r.bottom) + ' m' : '–') + '</b></div>' +
-        '<div>Average slope<b>' + (r.avgDeg != null ? 'about ' + Math.round(r.avgDeg) + '°' : '–') + '</b></div>' +
-        '<div>Flat parts<b>' + (r.flat >= 60 ? 'about ' + metres(r.flat) : 'none found') + '</b></div>' +
-        (facing(r) ? '<div>Faces<b>' + facing(r) + '</b></div>' : '') + (r.resort ? '<div>Resort<b>' + esc(r.resort) + '</b></div>' : '') + '</div>' +
-        '<p class="fine" style="margin:0 2px 8px">' + (r.lit ? 'Lit at night. ' : '') + 'Slope and flat parts are worked out from height data, so treat them as a guide.</p>';
-      if (r.id) btns += '<button class="big ghost" data-act="close-run" type="button">' + (closed ? 'Mark open again' : 'Closed today') + '</button>';
+        '<div class="facts"><div>' + tr('Length') + '<b>' + (r.len ? metres(r.len) : '–') + '</b></div><div>' + tr('Drops') + '<b>' + (r.top != null ? tr('{n} m', { n: r.top - r.bottom }) : '–') + '</b></div>' +
+        '<div>' + tr('Average slope') + '<b>' + (r.avgDeg != null ? tr('about {n}°', { n: Math.round(r.avgDeg) }) : '–') + '</b></div>' +
+        '<div>' + tr('Flat parts') + '<b>' + (r.flat >= 60 ? tr('about {dist}', { dist: metres(r.flat) }) : tr('none found')) + '</b></div>' +
+        (facing(r) ? '<div>' + tr('Faces') + '<b>' + tr(facing(r)) + '</b></div>' : '') + (r.resort ? '<div>' + tr('Resort') + '<b>' + esc(resName(r.resort)) + '</b></div>' : '') + '</div>' +
+        '<p class="fine" style="margin:0 2px 8px">' + tr(r.lit ? 'Lit at night. Slope and flat parts are worked out from height data, so treat them as a guide.' : 'Slope and flat parts are worked out from height data, so treat them as a guide.') + '</p>';
+      if (r.id) btns += '<button class="big ghost" data-act="close-run" type="button">' + (closed ? tr('Mark open again') : trAs('Closed today (button)', 'Closed today')) + '</button>';
     } else if (f.kind === 'lift') {
       var l = f.lift, lc = !!S.closed.lifts[l.id], li = S.data.lifts.indexOf(l), tw = topWarning(li);
-      html = head('<i class="tag lift">LIFT</i> ' + esc(l.name)) +
-        (l.resort === 'Moiwa' ? '' : tw ? '<p class="verdict bad">' + tw + '. Don’t ride it at your level.</p>'
-          : '<p class="verdict good">From the top there is a way down within your level (' + LEVEL_NAME[S.level].toLowerCase() + ').</p>') +
+      var kind = tr(l.type === 'gondola' ? 'Gondola' : l.type === 'mixed_lift' ? 'Chair + gondola' : l.type === 'magic_carpet' ? 'Magic carpet' : 'Chairlift');
+      html = head('<i class="tag lift">' + tr('LIFT') + '</i> ' + esc(l.name)) +
+        (l.resort === 'Moiwa' ? '' : tw ? '<p class="verdict bad">' + tr('{warning}. Don’t ride it at your level.', { warning: tw }) + '</p>'
+          : '<p class="verdict good">' + tr('From the top there is a way down within your level ({level}).', { level: levelLow() }) + '</p>') +
         liftLive(l) +
-        '<div class="facts"><div>Ride<b>about ' + Math.round(l.minutes) + ' min</b></div><div>Climbs<b>' + (l.topEle - l.bottomEle) + ' m</b></div>' +
-        '<div>Type<b>' + esc(l.type === 'gondola' ? 'Gondola' : l.type === 'mixed_lift' ? 'Chair + gondola' : l.type === 'magic_carpet' ? 'Magic carpet' : 'Chairlift') + (l.seats ? ', ' + esc(l.seats) + ' seats' : '') + '</b></div>' +
-        '<div>Top at<b>' + l.topEle + ' m</b></div></div>' +
+        '<div class="facts"><div>' + tr('Ride') + '<b>' + tr('about {n} min', { n: Math.round(l.minutes) }) + '</b></div><div>' + tr('Climbs') + '<b>' + tr('{n} m', { n: l.topEle - l.bottomEle }) + '</b></div>' +
+        '<div>' + tr('Type') + '<b>' + (l.seats ? tr('{type}, {n} seats', { type: esc(kind), n: esc(l.seats) }) : esc(kind)) + '</b></div>' +
+        '<div>' + tr('Top at') + '<b>' + tr('{n} m', { n: l.topEle }) + '</b></div></div>' +
         (function () {
           var list = l.resort === 'Moiwa' ? [] : runsFromTop(l);
           if (!list.length) return '';
-          return '<h3>From the top you can take</h3><div class="k-chips" style="flex-wrap:wrap">' + list.slice(0, 8).map(function (x) {
-            return '<span class="k-chip"><i class="k-line" style="background:' + COLOR[x.diff] + '"></i>' + esc(x.name) + (x.diff > S.level ? ' (above your level)' : '') + '</span>';
+          return '<h3>' + tr('From the top you can take') + '</h3><div class="k-chips" style="flex-wrap:wrap">' + list.slice(0, 8).map(function (x) {
+            return '<span class="k-chip"><i class="k-line" style="background:' + COLOR[x.diff] + '"></i>' + esc(x.diff > S.level ? tr('{name} (above your level)', { name: trailName(x.name) }) : trailName(x.name)) + '</span>';
           }).join('') + '</div>';
         })() +
-        '<p class="fine" style="margin:0 2px 8px">' + esc(l.resort) + (l.resort === 'Moiwa' ? ' is a separate resort: the Niseko United pass does not cover it.' : '') + (l.down ? ' You can ride this one down as well.' : '') + '</p>';
-      btns += '<button class="big ghost" data-act="close-lift" type="button">' + (lc ? 'Mark open again' : 'Closed today') + '</button>';
+        '<p class="fine" style="margin:0 2px 8px">' + (function () {
+          var moiwa = l.resort === 'Moiwa';
+          if (!moiwa && !l.down) return esc(resName(l.resort));
+          return tr(moiwa ? (l.down ? '{resort} is a separate resort: the Niseko United pass does not cover it. You can ride this one down as well.' : '{resort} is a separate resort: the Niseko United pass does not cover it.')
+            : '{resort} You can ride this one down as well.', { resort: esc(resName(l.resort)) });
+        })() + '</p>';
+      btns += '<button class="big ghost" data-act="close-lift" type="button">' + (lc ? tr('Mark open again') : trAs('Closed today (button)', 'Closed today')) + '</button>';
     } else {
-      html = head(f.title ? esc(f.title) : 'This spot') + '<p class="sub">' + (f.title ? esc(f.sub || '') : 'Not on a marked run or lift.') + '</p>';
-      btns += '<button class="big ghost" data-act="save-home" type="button">Save as my lodge</button>';
+      html = head(f.title ? esc(f.title) : tr('This spot')) + '<p class="sub">' + (f.title ? esc(f.sub || '') : tr('Not on a marked run or lift.')) + '</p>';
+      btns += '<button class="big ghost" data-act="save-home" type="button">' + tr('Save as my lodge') + '</button>';
     }
-    html += '<div class="btns"><button class="big" data-act="go-info" type="button">' + (f.kind === 'lift' ? 'Take me to this lift' : 'Take me here') + '</button>' + btns +
-      (S.practice ? '<button class="big ghost" data-act="pretend" type="button">Pretend I’m here</button>' : '') + '</div>';
+    html += '<div class="btns"><button class="big" data-act="go-info" type="button">' + (f.kind === 'lift' ? tr('Take me to this lift') : tr('Take me here')) + '</button>' + btns +
+      (S.practice ? '<button class="big ghost" data-act="pretend" type="button">' + tr('Pretend I’m here') + '</button>' : '') + '</div>';
     sheet(html, 'info');
   }
 
@@ -1412,47 +1476,48 @@
   }
   function showSettings() {
     var nClosed = Object.keys(S.closed.lifts).length + Object.keys(S.closed.runs).length;
-    sheet(head('Settings', 'Done') +
-      '<div class="field"><div class="label">Runs I’m happy on</div>' + seg('s-level', S.level, [[0, '<i class="sw d0"></i>Green only'], [1, '<i class="sw d0"></i><i class="sw d1"></i>Green + red'], [3, 'All']]) + '</div>' +
-      '<div class="field"><div class="label">I’m on</div>' + seg('s-ride', S.ride, [['ski', 'Skis'], ['board', 'Snowboard']]) + '</div>' +
+    sheet(head(tr('Settings'), tr('Done')) +
+      '<div class="field"><div class="label">' + tr('Runs I’m happy on') + '</div>' + seg('s-level', S.level, [[0, '<i class="sw d0"></i>' + tr('Green only')], [1, '<i class="sw d0"></i><i class="sw d1"></i>' + tr('Green + red')], [3, tr('All')]]) + '</div>' +
+      '<div class="field"><div class="label">' + tr('I’m on') + '</div>' + seg('s-ride', S.ride, [['ski', tr('Skis')], ['board', tr('Snowboard')]]) + '</div>' +
+      '<div class="field"><div class="label">Language 语言</div>' + seg('s-lang', I18N.lang(), [['en', 'English'], ['zh', '中文']]) + '</div>' +
       '<div class="rows">' +
-      toggle('t-practice', S.practice, 'Practice mode', 'Tap the map to pretend you are standing there. Good for planning indoors.') +
-      toggle('t-keepon', S.keepOn, 'Keep the screen on', 'Uses more battery. Cold drains it faster.') +
-      toggle('t-live', S.useLive, 'Use live lift status', liveLine()) +
-      (nClosed ? '<button class="row" data-act="clear-closed" type="button"><span class="t"><b>Clear “closed today” marks</b><span>' + nClosed + ' marked</span></span></button>' : '') +
-      (S.home ? '<button class="row" data-act="forget-home" type="button"><span class="t"><b>Forget my lodge</b><span>Removes the saved spot</span></span></button>' : '') +
-      '<button class="row" data-act="reload" type="button"><span class="t"><b>Check for a newer version</b><span>Map built ' + esc(S.data.meta.built) + '</span></span></button>' +
+      toggle('t-practice', S.practice, tr('Practice mode'), tr('Tap the map to pretend you are standing there. Good for planning indoors.')) +
+      toggle('t-keepon', S.keepOn, tr('Keep the screen on'), tr('Uses more battery. Cold drains it faster.')) +
+      toggle('t-live', S.useLive, tr('Use live lift status'), liveLine()) +
+      (nClosed ? '<button class="row" data-act="clear-closed" type="button"><span class="t"><b>' + tr('Clear “closed today” marks') + '</b><span>' + tr('{n} marked', { n: nClosed }) + '</span></span></button>' : '') +
+      (S.home ? '<button class="row" data-act="forget-home" type="button"><span class="t"><b>' + tr('Forget my lodge') + '</b><span>' + tr('Removes the saved spot') + '</span></span></button>' : '') +
+      '<button class="row" data-act="reload" type="button"><span class="t"><b>' + tr('Check for a newer version') + '</b><span>' + tr('Map built {date}', { date: esc(S.data.meta.built) }) + '</span></span></button>' +
       '</div>' +
-      '<p class="fine">Unofficial. Runs and lifts come from OpenStreetMap volunteers; heights and photos from GSI Japan. Lift status is read from the public Niseko United feed and can lag, so check the lift boards too. Your location never leaves this phone.</p>', 'settings');
+      '<p class="fine">' + tr('Unofficial. Runs and lifts come from OpenStreetMap volunteers; heights and photos from GSI Japan. Lift status is read from the public Niseko United feed and can lag, so check the lift boards too. Your location never leaves this phone.') + '</p>', 'settings');
   }
   function showLook() {
-    sheet(head('Map look', 'Done') +
-      '<div class="field"><div class="label">Background</div>' + seg('s-look', S.look, [['trail', 'Trail map'], ['photo', 'Satellite'], ['street', 'Street map']]) + '</div>' +
+    sheet(head(tr('Map look'), tr('Done')) +
+      '<div class="field"><div class="label">' + tr('Background') + '</div>' + seg('s-look', S.look, [['trail', tr('Trail map')], ['photo', tr('Satellite')], ['street', tr('Street map')]]) + '</div>' +
       '<div class="rows">' +
-      toggle('t-tilt', S.tilt, '3D view', 'Tilts the map over the real shape of the mountain. Off: flat, which is easier to read.') +
-      toggle('t-stay', S.showStay, 'Show places to stay', 'Hotels, lodges and apartments by name.') +
-      toggle('t-shop', S.showShop, 'Show shops', 'Convenience stores, rental and sports shops.') +
-      toggle('t-steep', S.steep, 'Show how steep the ground is', 'Tints the slopes by steepness, worked out from height data.') +
+      toggle('t-tilt', S.tilt, tr('3D view'), tr('Tilts the map over the real shape of the mountain. Off: flat, which is easier to read.')) +
+      toggle('t-stay', S.showStay, tr('Show places to stay'), tr('Hotels, lodges and apartments by name.')) +
+      toggle('t-shop', S.showShop, tr('Show shops'), tr('Convenience stores, rental and sports shops.')) +
+      toggle('t-steep', S.steep, tr('Show how steep the ground is'), tr('Tints the slopes by steepness, worked out from height data.')) +
       (S.steep && S.slopeBands ? '<div class="k-bands">' + S.slopeBands.map(function (b) {
-        return '<span class="k-band"><i style="background:' + (b.alpha ? b.color : '#fff') + ';opacity:' + (b.alpha ? Math.min(1, b.alpha + 0.35) : 1) + '"></i><b>' + esc(b.label) + '</b><small>' + esc(b.who) + '</small></span>';
+        return '<span class="k-band"><i style="background:' + (b.alpha ? b.color : '#fff') + ';opacity:' + (b.alpha ? Math.min(1, b.alpha + 0.35) : 1) + '"></i><b>' + esc(tr(b.label)) + '</b><small>' + esc(tr(b.who)) + '</small></span>';
       }).join('') + '</div>' : '') +
-      '<a class="row" href="https://www.niseko.ne.jp/en/wp-content/uploads/2026/09/2026-27_NU_Trail-Map_EN-scaled.jpg" target="_blank" rel="noopener"><span class="t"><b>Official Niseko United trail map</b><span>Opens the resort’s own picture</span></span></a>' +
-      '<a class="row" href="https://www.grand-hirafu.jp/datas/files/2026/10/26/0d915af57aee2e71fb199905daecf53f22856e95.pdf" target="_blank" rel="noopener"><span class="t"><b>Official Grand Hirafu trail map</b><span>Opens the resort’s own PDF</span></span></a>' +
+      '<a class="row" href="https://www.niseko.ne.jp/en/wp-content/uploads/2026/09/2026-27_NU_Trail-Map_EN-scaled.jpg" target="_blank" rel="noopener"><span class="t"><b>' + tr('Official Niseko United trail map') + '</b><span>' + tr('Opens the resort’s own picture') + '</span></span></a>' +
+      '<a class="row" href="https://www.grand-hirafu.jp/datas/files/2026/10/26/0d915af57aee2e71fb199905daecf53f22856e95.pdf" target="_blank" rel="noopener"><span class="t"><b>' + tr('Official Grand Hirafu trail map') + '</b><span>' + tr('Opens the resort’s own PDF') + '</span></span></a>' +
       '</div>' +
-      '<p class="fine">Trail map is drawn from real map data and works without signal once it has loaded. Satellite is a summer photo; it and the street map need signal. Steepness is a guide only: narrow tracks cut across a steep hillside read steeper than they ski.</p>', 'look');
+      '<p class="fine">' + tr('Trail map is drawn from real map data and works without signal once it has loaded. Satellite is a summer photo; it and the street map need signal. Steepness is a guide only: narrow tracks cut across a steep hillside read steeper than they ski.') + '</p>', 'look');
   }
   function showKey() {
-    sheet(head('What the map shows') +
+    sheet(head(tr('What the map shows')) +
       '<div class="key">' +
-      '<i style="border-color:#17a352"></i><span><b>Green</b>: beginner runs</span>' +
-      '<i style="border-color:#e02b30"></i><span><b>Red</b>: intermediate</span>' +
-      '<i style="border-color:#15130f"></i><span><b>Black</b>: advanced (dashed = expert)</span>' +
-      '<i style="border-color:#27355f;border-top-width:3px"></i><span><b>Lifts</b>: filled dot is the bottom, open dot the top</span>' +
-      '<i style="border-color:#2f86ff;border-top-width:9px;opacity:.6"></i><span><b>Your way</b>, once you pick somewhere to go</span>' +
-      '<i style="border-color:#e02b30;border-top-width:9px;width:9px;border-radius:50%;margin-left:17px"></i><span><b>Red dot at a lift top</b>: no way down from there within your level</span>' +
+      '<i style="border-color:#17a352"></i><span>' + tr('<b>Green</b>: beginner runs') + '</span>' +
+      '<i style="border-color:#e02b30"></i><span>' + tr('<b>Red</b>: intermediate') + '</span>' +
+      '<i style="border-color:#15130f"></i><span>' + tr('<b>Black</b>: advanced (dashed = expert)') + '</span>' +
+      '<i style="border-color:#27355f;border-top-width:3px"></i><span>' + tr('<b>Lifts</b>: filled dot is the bottom, open dot the top') + '</span>' +
+      '<i style="border-color:#2f86ff;border-top-width:9px;opacity:.6"></i><span>' + tr('<b>Your way</b>, once you pick somewhere to go') + '</span>' +
+      '<i style="border-color:#e02b30;border-top-width:9px;width:9px;border-radius:50%;margin-left:17px"></i><span>' + tr('<b>Red dot at a lift top</b>: no way down from there within your level') + '</span>' +
       '</div>' +
-      '<p class="fine">Thin, faded runs are above the level you chose. The white arrows on a run point downhill. The blue dot is you; the blue fan shows which way the phone is pointing. A purple dot is a practice spot.</p>' +
-      '<p class="fine">Tap the target button once to follow yourself, twice to make the map turn with you. Tap any run or lift for its details.</p>', 'key');
+      '<p class="fine">' + tr('Thin, faded runs are above the level you chose. The white arrows on a run point downhill. The blue dot is you; the blue fan shows which way the phone is pointing. A purple dot is a practice spot.') + '</p>' +
+      '<p class="fine">' + tr('Tap the target button once to follow yourself, twice to make the map turn with you. Tap any run or lift for its details.') + '</p>', 'key');
   }
 
   var toastTimer = null;
@@ -1473,14 +1538,14 @@
       if (S.ready) map.getSource('acc').setData(EMPTY);
     }
     updateStatus();
-    if (on) toast('Practice mode: tap the map, then “Pretend I’m here”.', 5000);
+    if (on) toast(tr('Practice mode: tap the map, then “Pretend I’m here”.'), 5000);
   }
   /* First press: show me and follow. Second press: turn the map with the phone. Third: back to follow. */
   function locateMe() {
     startCompass();
     if (S.pos && S.pos.source === 'pretend' && S.practice) { setFollow('fixed'); centerOnMe(true); return; }
-    if (!S.pos) { startGPS(true); setFollow('fixed'); toast('Finding you…'); return; }
-    if (S.follow === 'fixed' && S.heading !== null) { setFollow('compass'); toast('The map now turns with you.'); }
+    if (!S.pos) { startGPS(true); setFollow('fixed'); toast(tr('Finding you…')); return; }
+    if (S.follow === 'fixed' && S.heading !== null) { setFollow('compass'); toast(tr('The map now turns with you.')); }
     else setFollow('fixed');
     centerOnMe(true);
   }
@@ -1504,12 +1569,13 @@
     }
     if (parentSeg === 's-level') { setLevel(b.getAttribute('data-v')); showSettings(); return; }
     if (parentSeg === 's-ride') { setRide(b.getAttribute('data-v')); showSettings(); return; }
+    if (parentSeg === 's-lang') { setLanguage(b.getAttribute('data-v')); return; }
     if (parentSeg === 's-look') { S.look = b.getAttribute('data-v'); store.set('look', S.look); applyLook(); showLook(); return; }
     if (b.hasAttribute('data-lift')) { var l = S.data.lifts[+b.getAttribute('data-lift')]; goTo({ name: l.name, nodes: [l.b], lift: +b.getAttribute('data-lift') }); return; }
     if (b.hasAttribute('data-liftinfo')) { var li2 = S.data.lifts[+b.getAttribute('data-liftinfo')]; showInfo({ kind: 'lift', lift: li2, lat: li2.pts[0][0], lon: li2.pts[0][1] }); return; }
     if (b.hasAttribute('data-place')) {
-      var p = S.data.places[+b.getAttribute('data-place')], g = goalForPoint(p.lat, p.lon, p.kind === 'toilets' ? 'toilets' : p.name);
-      if (g) goTo(g); else toast('That place is too far from the runs to plan a way.');
+      var p = S.data.places[+b.getAttribute('data-place')], g = goalForPoint(p.lat, p.lon, p.kind === 'toilets' ? tr('toilets') : placeName(p));
+      if (g) goTo(g); else toast(tr('That place is too far from the runs to plan a way.'));
       return;
     }
     switch (act) {
@@ -1521,14 +1587,14 @@
       case 'fit': fitRoute(); break;
       case 'toggle-small': S.small = !S.small; showRoute(); break;
       case 'locate': showIdle(); locateMe(); break;
-      case 'locate-retry': showIdle(); startCompass(); startGPS(true); setFollow('fixed'); toast('Asking the phone for your location…'); break;
+      case 'locate-retry': showIdle(); startCompass(); startGPS(true); setFollow('fixed'); toast(tr('Asking the phone for your location…')); break;
       case 'practice-on': setPractice(true); showIdle(); break;
-      case 'go-home': goTo(goalForPoint(S.home.lat, S.home.lon, 'my lodge') || { name: 'my lodge', nodes: [] }); break;
+      case 'go-home': goTo(goalForPoint(S.home.lat, S.home.lon, tr('my lodge')) || { name: tr('my lodge'), nodes: [] }); break;
       case 'go-info':
         if (f.kind === 'lift') goTo({ name: f.lift.name, nodes: [f.lift.b], lift: S.data.lifts.indexOf(f.lift) });
         else {
-          var goal = goalForPoint(f.lat, f.lon, f.kind === 'run' ? (f.run.name || 'that trail') : 'that spot');
-          if (goal) goTo(goal); else toast('That spot is too far from the runs to plan a way.');
+          var goal = goalForPoint(f.lat, f.lon, f.kind === 'run' ? (f.run.name || tr('that trail')) : tr('that spot'));
+          if (goal) goTo(goal); else toast(tr('That spot is too far from the runs to plan a way.'));
         }
         break;
       case 'pretend':
@@ -1536,7 +1602,7 @@
         pin('info', null);
         back();
         break;
-      case 'save-home': S.home = { lat: f.lat, lon: f.lon }; store.set('home', S.home); drawHome(); toast('Saved. Find it under Where to?'); showIdle(); pin('info', null); break;
+      case 'save-home': S.home = { lat: f.lat, lon: f.lon }; store.set('home', S.home); drawHome(); toast(tr('Saved. Find it on the Go tab.')); showIdle(); pin('info', null); break;
       case 'forget-home': S.home = null; store.set('home', null); drawHome(); showSettings(); break;
       case 'close-run': if (S.closed.runs[f.run.id]) delete S.closed.runs[f.run.id]; else S.closed.runs[f.run.id] = 1; store.set('closed', S.closed); recheck(); refresh(); showInfo(f); if (S.route) goTo(S.route.goal, true); break;
       case 'close-lift': if (S.closed.lifts[f.lift.id]) delete S.closed.lifts[f.lift.id]; else S.closed.lifts[f.lift.id] = 1; store.set('closed', S.closed); recheck(); refresh(); showInfo(f); if (S.route) goTo(S.route.goal, true); break;
@@ -1561,12 +1627,12 @@
   });
   $('sheet-grab').addEventListener('click', function () { $('sheet').classList.toggle('is-small'); sizeSide(); });
   $('btn-look').addEventListener('click', function () { if (S.view === 'look') back(); else showLook(); });
-  $('btn-view').addEventListener('click', function () { S.tilt = !S.tilt; store.set('tilt2', S.tilt); applyTilt(); toast(S.tilt ? '3D view. Two fingers turn and tilt.' : 'Flat view.'); });
+  $('btn-view').addEventListener('click', function () { S.tilt = !S.tilt; store.set('tilt2', S.tilt); applyTilt(); toast(S.tilt ? tr('3D view. Two fingers turn and tilt.') : tr('Flat view.')); });
   $('btn-compass').addEventListener('click', function () {
     var off = Math.abs(((map.getBearing() + 540) % 360) - 180), c = map.getCenter(), north = off < 5;
     if (S.follow === 'compass') setFollow('fixed');
     map.easeTo({ bearing: north ? summitBearing(c.lat, c.lng) : 0, duration: 500 });
-    toast(north ? 'Uphill is at the top.' : 'North is at the top.');
+    toast(north ? tr('Uphill is at the top.') : tr('North is at the top.'));
   });
   $('gps').addEventListener('click', function () { if (S.gpsFail) locationHelp(); else locateMe(); });
   map.on('rotate', drawCompass);
@@ -1611,8 +1677,16 @@
   }
   $('btn-start').addEventListener('click', function () { closeWelcome(true); });
   $('btn-browse').addEventListener('click', function () { closeWelcome(false); });
+  (function () {
+    var b = $('btn-lang');
+    if (!b) return;
+    b.textContent = I18N.lang() === 'zh' ? 'English' : '中文';
+    b.setAttribute('lang', I18N.lang() === 'zh' ? 'en' : 'zh-Hans');
+    b.addEventListener('click', function () { setLanguage(I18N.lang() === 'zh' ? 'en' : 'zh'); });
+  })();
 
   /* ------------------------------------------------------------------ start up */
+  if (window.SkiI18n && SkiI18n.translatePage) SkiI18n.translatePage();
   pick('w-level', S.level); pick('w-ride', S.ride);
   showIdle();
   var query = new URLSearchParams(location.search);
@@ -1621,9 +1695,11 @@
   var mapLoaded = new Promise(function (resolve) { map.on('load', resolve); });
   Promise.all([fetch('data.json').then(function (r) { return r.json(); }), mapLoaded]).then(function (res) {
     S.data = res[0];
+    // lifts with no name of their own were given a plain English one when the map was built; show it in the chosen language
+    S.data.lifts.forEach(function (l) { if (l.name === 'Magic carpet' || l.name === 'Lift') l.name = tr(l.name); });
     S.net = R.prepare(S.data);
     // ski patrol huts, placed at the lift stations the resort's own map names
-    [['Ace Quad Lift #3', 'Ace Quad Lift #3 station'], ['Hanazono Quad #3', 'Hanazono Lift #3 station'], ['Hanazono Hooded Lift #1', 'Hanazono 308 base']].forEach(function (x) {
+    [['Ace Quad Lift #3', tr('{name} station', { name: 'Ace Quad Lift #3' })], ['Hanazono Quad #3', tr('{name} station', { name: 'Hanazono Lift #3' })], ['Hanazono Hooded Lift #1', tr('{name} base', { name: 'Hanazono 308' })]].forEach(function (x) {
       var l = S.data.lifts.filter(function (y) { return y.name === x[0]; })[0];
       if (l) S.data.places.push({ kind: 'firstaid', name: 'Ski patrol', note: x[1], lat: l.pts[0][0], lon: l.pts[0][1], ele: l.bottomEle });
     });
@@ -1664,7 +1740,7 @@
     emit('ready', Ski);
     rerender();
   }).catch(function (err) {
-    $('status').innerHTML = 'The map did not load<small>Check your signal and reload</small>';
+    $('status').innerHTML = tr('The map did not load') + '<small>' + tr('Check your signal and reload') + '</small>';
     if (window.console) console.error(err);
   });
 

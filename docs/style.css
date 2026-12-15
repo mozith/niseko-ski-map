@@ -295,3 +295,5 @@ body.sheet-open .extra { display: none; }
 .turn.is-small .turn-arrow { width: 40px; height: 40px; }
 .turn.is-small .turn-arrow svg { width: 30px; height: 30px; }
 .turn.is-small .turn-text b { font-size: 16.5px; }
+.lang-link { font-size: 15px; padding: 6px 12px; margin-top: -4px; }
+html.is-zh body { font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif; }
