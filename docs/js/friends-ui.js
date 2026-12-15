@@ -95,12 +95,35 @@
   /* Two sentences side by side: a space in English, nothing in Chinese. */
   function two(a, b) { return t('{first} {second}', { first: a, second: b }); }
   function onFriendsTab() { return Ski.state.tab === 'friends' && Ski.state.view === 'idle'; }
-  /* Redraw the tab after news, keeping the scroll place (the core puts it back to the top). */
+  /* Keep the buttons, selected invite link and scroll container alive during news. */
   function rerender() {
     if (!onFriendsTab()) return;
     var b = document.getElementById('sheet-body'), top = b ? b.scrollTop : 0;
-    Ski.sheet.rerender();
+    if (!b) return;
+    var next = document.createElement('div');
+    next.innerHTML = g ? groupHtml() : setupHtml();
+    patchGroup(b, next);
     if (b && top) b.scrollTop = top;
+  }
+  function patchGroup(el, next) {
+    function key(n) { return n.nodeType === 1 ? n.tagName + ':' + (n.id || n.getAttribute('data-fr-person') || n.getAttribute('data-fr') || n.getAttribute('data-fr-part') || '') : String(n.nodeType); }
+    Array.from(next.childNodes).forEach(function (want, i) {
+      var old = el.childNodes[i];
+      if (!old || key(old) !== key(want)) {
+        var match = Array.from(el.childNodes).slice(i + 1).filter(function (n) { return key(n) === key(want); })[0];
+        if (match) { el.insertBefore(match, old || null); old = match; }
+        else { el.insertBefore(want.cloneNode(true), old || null); return; }
+      }
+      if (old.isEqualNode(want) || old.id === 'fr-linkbox') return;
+      if (old.nodeType !== 1) { old.nodeValue = want.nodeValue; return; }
+      Array.from(old.attributes).forEach(function (a) { if (!want.hasAttribute(a.name)) old.removeAttribute(a.name); });
+      Array.from(want.attributes).forEach(function (a) { if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value); });
+      patchGroup(old, want);
+    });
+    while (el.childNodes.length > next.childNodes.length) el.lastChild.remove();
+  }
+  function setHtml(el, html) {
+    if (el && el.__frHtml !== html) { el.innerHTML = html; el.__frHtml = html; }
   }
   function avatar(name, color, id, dot, extra) {
     return '<span class="k-avatar ' + colorClass(color, id) + (extra ? ' ' + extra : '') + '" aria-hidden="true">' + initial(name) +
@@ -272,12 +295,12 @@
     people = g.members();
     people.forEach(function (p) {
       var sub = body.querySelector('[data-fr-sub="' + cssId(p.id) + '"]');
-      if (sub) sub.innerHTML = subText(p);
+      setHtml(sub, subText(p));
       var tr = body.querySelector('[data-fr-trail="' + cssId(p.id) + '"]');
-      if (tr) tr.innerHTML = trailHtml(p);
+      setHtml(tr, trailHtml(p));
     });
     var mine = body.querySelector('[data-fr-sub="me"]');
-    if (mine) mine.innerHTML = mySub();
+    setHtml(mine, mySub());
   }
   function cssId(id) { return String(id).replace(/["\\]/g, ''); }
 
@@ -347,7 +370,7 @@
   }
 
   function groupHtml() {
-    var html = noticesHtml() + shareSwitchHtml();
+    var html = '<div data-fr-part="notices">' + noticesHtml() + '</div>' + shareSwitchHtml();
     html += '<h3 class="k-h">' + t('Your family') + '</h3><div class="k-list">' +
       '<button type="button" class="k-item" data-fr="me">' + avatar(me.name || 'Me', me.color, myId, sharing ? 'idle' : null) +
       '<span class="k-item-body"><span class="k-item-title">' + (me.name ? t('You ({name})', { name: esc(me.name) }) : t('You')) + '</span>' +
@@ -366,7 +389,7 @@
     html += '<h3 class="k-h">' + t('Invite your family') + '</h3>' + inviteHtml(!people.length) +
       '<h3 class="k-h">' + t('Group') + '</h3><div class="k-list">' +
       '<button type="button" class="k-item" data-fr="me"><span class="k-item-lead">' + Ski.icon('edit', 20) + '</span><span class="k-item-body"><span class="k-item-title">' + t('Change my name or colour') + '</span></span></button>' +
-      (sharing ? '<button type="button" class="k-item" data-fr="share"><span class="k-item-lead">' + Ski.icon('close', 20) + '</span><span class="k-item-body"><span class="k-item-title">' + t('Stop sharing my location') + '</span></span></button>' : '') +
+      '<button type="button" class="k-item" data-fr="share"' + (sharing ? '' : ' hidden') + '><span class="k-item-lead">' + Ski.icon('close', 20) + '</span><span class="k-item-body"><span class="k-item-title">' + t('Stop sharing my location') + '</span></span></button>' +
       '<button type="button" class="k-item" data-fr="leave"><span class="k-item-lead fr-red">' + Ski.icon('close', 20) + '</span><span class="k-item-body"><span class="k-item-title">' + t('Leave the family group') + '</span><span class="k-item-sub">' + t('Tells the others you left') + '</span></span></button>' +
       '</div><p class="k-fine">' + privacy() + '</p>';
     return html;

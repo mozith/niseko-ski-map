@@ -299,7 +299,7 @@
     meta.wins[meta.wins.length - 1][1] = t;
     saveNow();
     emitState(true);
-    Ski.sheet.rerender();
+    updateLive(rec.state());
     if (pocketEl) updatePocket();
   }
 
@@ -311,7 +311,7 @@
     Ski.keepAwake(true);
     saveNow();
     emitState(true);
-    Ski.sheet.rerender();
+    updateLive(rec.state());
   }
 
   function stop() {
@@ -603,7 +603,8 @@
 
   function fillLive(root, st) {
     var t = st.totals, f = function (k) { return root.querySelector('[data-f="' + k + '"]'); };
-    var set = function (k, html) { var e = f(k); if (e && e.innerHTML !== html) e.innerHTML = html; };
+    // Compare the source we wrote, not the browser's normalized SVG/entities.
+    var set = function (k, html) { var e = f(k); if (e && e.__recHtml !== html) { e.innerHTML = html; e.__recHtml = html; } };
     set('runs', String(t.runs));
     set('vert', int(t.vertical) + '<small>' + T('m') + '</small>');
     set('dist', km(t.distance) + '<small>' + T('km') + '</small>');
@@ -619,7 +620,20 @@
     if (Ski.state.tab !== 'record' || Ski.state.view !== 'idle') return;
     var root = document.getElementById('rec-root');
     if (!root) return;
-    if (root.getAttribute('data-status') !== st.status) { Ski.sheet.rerender(); return; }
+    if (root.getAttribute('data-status') !== st.status) {
+      var paused = st.status === 'paused', b = root.querySelector('[data-rec="pause"], [data-rec="resume"]');
+      root.setAttribute('data-status', st.status);
+      var badge = root.querySelector('.k-live');
+      badge.classList.toggle('is-paused', paused);
+      badge.textContent = paused ? T('Paused') : T('Recording');
+      if (b) {
+        b.setAttribute('data-rec', paused ? 'resume' : 'pause');
+        b.setAttribute('aria-label', paused ? T('Carry on') : T('Pause'));
+        b.innerHTML = icon(paused ? 'play' : 'pause', 28);
+        b.nextElementSibling.textContent = paused ? T('Carry on') : T('Pause');
+      }
+      root.querySelector('[data-rec="stop"]').classList.toggle('rec-calm', paused);
+    }
     fillLive(root, st);
   }
 
@@ -762,7 +776,7 @@
     if (!pocketEl || !rec) return;
     st = st || rec.state();
     var t = st.totals, q = function (k) { return pocketEl.querySelector('[data-p="' + k + '"]'); };
-    var set = function (k, html) { var e = q(k); if (e && e.innerHTML !== html) e.innerHTML = html; };
+    var set = function (k, html) { var e = q(k); if (e && e.__recHtml !== html) { e.innerHTML = html; e.__recHtml = html; } };
     set('clock', clock(Date.now()));
     var s = q('state');
     s.classList.toggle('is-paused', st.status === 'paused');

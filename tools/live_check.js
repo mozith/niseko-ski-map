@@ -137,6 +137,8 @@ async function test(name, fn) {
 const POS = `(window.__ski && __ski.pos) ? { lat: __ski.pos.lat, lon: __ski.pos.lon, src: __ski.pos.source, acc: __ski.pos.acc } : null`;
 const STATUS = `document.getElementById('status').innerText.replace(/\\n/g, ' | ')`;
 const CENTER = `(function(){ var c = __map.getCenter(); return [c.lat, c.lng]; })()`;
+// where the map shows you: the point in the middle of the visible map, between the status bar and the panel
+const SEEN = `(function(){ var top = document.getElementById('top').getBoundingClientRect().bottom, bottom = document.getElementById('sheet').getBoundingClientRect().top; var p = __map.unproject([innerWidth / 2, (top + bottom) / 2]); return [p.lat, p.lng]; })()`;
 const near = (p, q, m) => p && dist([p.lat, p.lon], q) <= m;
 
 /* ================================================================ the checks */
@@ -166,8 +168,8 @@ const near = (p, q, m) => p && dist([p.lat, p.lon], q) <= m;
     check(await A.eval(`__ski.view !== 'lochelp'`), 'allowed: the help panel closes by itself');
     check(await A.eval(`!!document.querySelector('.maplibregl-marker.me')`), 'allowed: a blue dot is drawn on the map');
     await sleep(1200);
-    const c1 = await A.eval(CENTER);
-    check(dist(c1, base) < 60, 'allowed: the map centres on you', Math.round(dist(c1, base)) + ' m from centre');
+    const c1 = await A.eval(SEEN);
+    check(dist(c1, base) < 60, 'allowed: the map centres on you (in the visible part, above the panel)', Math.round(dist(c1, base)) + ' m off');
     await A.shot('02-allowed-at-lift-base');
 
     // walk down the Family run, one fix a second, like real GPS
@@ -180,7 +182,7 @@ const near = (p, q, m) => p && dist([p.lat, p.lon], q) <= m;
       const p = await A.eval(POS);
       if (near(p, q, 3)) fixes++;
       if (/Family/.test(await A.eval(STATUS))) onFamily++;
-      if (dist(await A.eval(CENTER), q) < 80) follow++;
+      if (dist(await A.eval(SEEN), q) < 80) follow++;
     }
     const steps = Math.ceil(path1.length / 2);
     check(fixes === steps, 'moving: every new position reached the app', fixes + ' of ' + steps);
@@ -195,7 +197,7 @@ const near = (p, q, m) => p && dist([p.lat, p.lon], q) <= m;
     await sleep(1500);
     const st = await A.eval(STATUS);
     check(/Juicy Fruit/.test(st) && !/ABOVE YOUR LEVEL/.test(st), 'another resort: on green Juicy Fruit (where red Stairway to Heaven shares the snow) it says green, no false alarm', st);
-    check(dist(await A.eval(CENTER), h) < 150, 'another resort: the map moved there', Math.round(dist(await A.eval(CENTER), h)) + ' m');
+    check(dist(await A.eval(SEEN), h) < 150, 'another resort: the map moved there', Math.round(dist(await A.eval(SEEN), h)) + ' m');
     await A.shot('04-moved-to-hanazono');
 
     // somewhere else entirely

@@ -130,22 +130,22 @@
     return top;
   };
 
-  function search(net, start, goals, o) {
+  function visitPaths(net, start, goals, o, visit) {
     var edges = net.data.graph.edges, n = net.adj.length;
     var best = new Float64Array(n).fill(Infinity), via = new Int32Array(n).fill(-1);
-    var goal = {};
-    goals.forEach(function (g) { goal[g] = true; });
+    var pending = new Set(goals);
+    if (!pending.size) return;
     var heap = new Heap();
     best[start] = 0;
     heap.push(0, start);
     while (heap.a.length) {
       var top = heap.pop(), cost = top[0], u = top[1];
       if (cost > best[u]) continue;
-      if (goal[u]) {
+      if (pending.delete(u)) {
         var path = [], at = u;
         while (via[at] >= 0) { path.push(via[at]); at = edges[via[at]][0]; }
         path.reverse();
-        return { edges: path, cost: cost, end: u, start: start };
+        if (visit({ edges: path, cost: cost, end: u, start: start }) || !pending.size) return;
       }
       var out = net.adj[u];
       for (var i = 0; i < out.length; i++) {
@@ -155,7 +155,12 @@
         if (nc < best[e[1]]) { best[e[1]] = nc; via[e[1]] = out[i]; heap.push(nc, e[1]); }
       }
     }
-    return null;
+  }
+
+  function search(net, start, goals, o) {
+    var found = null;
+    visitPaths(net, start, goals, o, function (path) { found = path; return true; });
+    return found;
   }
 
   /* Every point you can get to from start within the level (used to grey out places you can't reach). */
@@ -296,12 +301,30 @@
     var clean = true;
     if (!path) path = search(net, start, goals, Object.assign({}, o, { strict: true, noDown: false }));
     if (!path) { path = search(net, start, goals, Object.assign({}, o, { strict: false, noDown: false })); clean = false; }
-    if (!path) return null;
+    return path ? describePlan(net, path, o, clean) : null;
+  }
+
+  function describePlan(net, path, o, clean) {
     var res = steps(net, path, o);
     res.clean = clean;
     res.rideDown = res.steps.some(function (s) { return s.kind === 'down'; });
     res.path = path;
     return res;
+  }
+
+  /* Classify each destination by the same three passes as plan(), sharing the graph traversal. */
+  function planMany(net, start, goals, o) {
+    var remaining = new Set(goals), results = new Map();
+    function pass(strict, noDown) {
+      visitPaths(net, start, remaining, Object.assign({}, o, { strict: strict, noDown: noDown }), function (path) {
+        remaining.delete(path.end);
+        results.set(path.end, describePlan(net, path, o, strict));
+      });
+    }
+    pass(true, true);
+    pass(true, false);
+    pass(false, false);
+    return goals.map(function (end) { return results.get(end) || null; });
   }
 
   function nearestNode(net, lat, lon, maxDist) {
@@ -396,7 +419,7 @@
   }
 
   return {
-    prepare: prepare, plan: plan, search: search, steps: steps, reachable: reachable,
+    prepare: prepare, plan: plan, planMany: planMany, search: search, steps: steps, reachable: reachable,
     nearestNode: nearestNode, locate: locate, progress: progress,
     dist: dist, bearing: bearing, toLine: toLine, edgeCost: edgeCost,
     T_RUN: T_RUN, T_UP: T_UP, T_DOWN: T_DOWN, T_LINK: T_LINK, F_FLAT: F_FLAT, F_WALK: F_WALK

@@ -232,6 +232,7 @@
     },
     center: [140.693, 42.862], zoom: 13.1, bearing: S.tilt ? 298 : 0, pitch: S.tilt ? 52 : 0,
     minZoom: 10.5, maxZoom: 18.5, maxPitch: 68,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     maxBounds: [[140.40, 42.70], [140.92, 43.02]],
     attributionControl: false,
     // Chinese and Japanese characters on the map come from the phone's own fonts; ask for the simplified Chinese ones
@@ -556,8 +557,8 @@
     $('btn-view').textContent = S.tilt ? '2D' : '3D';
     try { map.setTerrain(S.tilt ? { source: 'dem', exaggeration: 1.25 } : null); } catch (e) { /* older phones: stay flat */ }
     var c = map.getCenter();
-    var cam = { pitch: S.tilt ? 50 : 0, bearing: summitBearing(c.lat, c.lng) };
-    cam.duration = instant ? 0 : 700;
+    var bearing = S.follow === 'compass' && S.heading !== null ? S.heading : summitBearing(c.lat, c.lng);
+    var cam = { pitch: S.tilt ? 50 : 0, bearing: bearing, duration: instant ? 0 : 420 };
     map.easeTo(cam);
   }
 
@@ -566,6 +567,7 @@
   var meEl = el('me', '<div class="cone"></div><div class="dot"></div>');
   var me = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map' });
   var meOn = false;
+  var accuracyFix = null, cameraFix = null, lastTurn = 0, markerHeading = null;
   var pins = {};
   function pin(kind, lat, lon) {
     if (pins[kind]) { pins[kind].remove(); pins[kind] = null; }
@@ -584,6 +586,7 @@
   }
 
   function setFollow(mode) {
+    if (S.follow !== mode) cameraFix = null;
     S.follow = mode;
     var b = $('btn-locate');
     b.classList.toggle('on', !!mode);
@@ -591,11 +594,26 @@
   }
   function centerOnMe(zoomIn) {
     if (!S.pos) return;
-    var cam = { center: [S.pos.lon, S.pos.lat], duration: 600 };
+    var cam = { center: [S.pos.lon, S.pos.lat], duration: 600, offset: visibleOffset() };
     if (zoomIn && map.getZoom() < 14.8) cam.zoom = 15.3;
-    if (S.follow === 'compass' && S.heading !== null) cam.bearing = S.heading;
+    if (S.follow === 'compass' && S.heading !== null) { cam.bearing = S.heading; lastTurn = Date.now(); }
     else if (S.tilt) cam.bearing = summitBearing(S.pos.lat, S.pos.lon);
+    cameraFix = S.pos;
     map.easeTo(cam);
+  }
+
+  /* The map's centre point sits behind the bottom panel on a phone. Shift the camera so "you" land in the
+     middle of the part of the map that can actually be seen, between the status bar and the panel. */
+  function visibleOffset() {
+    var h = window.innerHeight, topEl = $('top'), sheetEl = $('sheet');
+    var top = topEl ? topEl.getBoundingClientRect().bottom : 0;
+    var bottom = sheetEl ? sheetEl.getBoundingClientRect().top : h;
+    if (!(bottom > top + 40)) return [0, 0];
+    return [0, Math.round((top + bottom) / 2 - h / 2)];
+  }
+
+  function movedFrom(fix, pos) {
+    return !fix || R.dist(fix.lat, fix.lon, pos.lat, pos.lon) >= 3;
   }
 
   function setPos(p) {
@@ -605,27 +623,36 @@
     if (S.ready) {
       me.setLngLat([p.lon, p.lat]);
       if (!meOn) { me.addTo(map); meOn = true; }
-      map.getSource('acc').setData({ type: 'FeatureCollection', features: [ring(p.lat, p.lon, Math.max(6, Math.min(p.acc || 10, 400)))] });
+      var radius = Math.max(6, Math.min(p.acc || 10, 400));
+      if (first || movedFrom(accuracyFix, p) || Math.abs(radius - accuracyFix.radius) >= 3) {
+        accuracyFix = { lat: p.lat, lon: p.lon, radius: radius };
+        map.getSource('acc').setData({ type: 'FeatureCollection', features: [ring(p.lat, p.lon, radius)] });
+      }
       meEl.classList.toggle('pretend', p.source === 'pretend');
-      if (S.follow) { if (first) centerOnMe(true); else map.easeTo({ center: [p.lon, p.lat], duration: 450 }); }
-      drawHeading();
+      if (S.follow && first) centerOnMe(true);
+      drawHeading(!first);
     }
     updateStatus();
     updateRouteProgress();
+    if (first && S.ready && S.tab === 'go' && S.view === 'idle') rerender();
     emit('pos', p);
   }
 
-  var lastTurn = 0;
-  function drawHeading() {
+  function drawHeading(followFix) {
     var h = S.heading;
     if (h === null && S.pos && S.pos.moveHeading != null) h = S.pos.moveHeading;
     var has = h !== null && h !== undefined;
     meEl.classList.toggle('has-heading', has);
-    if (!has || !meOn) return;
-    me.setRotation(h);
-    if (S.follow === 'compass') {
-      var now = Date.now(), off = Math.abs(((h - map.getBearing() + 540) % 360) - 180);
-      if (now - lastTurn > 220 && off > 3) { lastTurn = now; map.easeTo({ bearing: h, duration: 220, easing: function (t) { return t; } }); }
+    if (!meOn) return;
+    if (has && h !== markerHeading) { me.setRotation(h); markerHeading = h; }
+    if (!S.follow || !S.pos) return;
+    var now = Date.now(), compass = S.follow === 'compass' && has;
+    var turning = compass && now - lastTurn > 220 && Math.abs(((h - map.getBearing() + 540) % 360) - 180) > 3;
+    if (turning || (followFix && movedFrom(cameraFix, S.pos))) {
+      var cam = { center: [S.pos.lon, S.pos.lat], duration: turning ? 220 : 350, offset: visibleOffset() };
+      if (compass) { cam.bearing = h; lastTurn = now; }
+      cameraFix = S.pos;
+      map.easeTo(cam);
     }
   }
 
@@ -734,15 +761,22 @@
     return tr.on ? loc.lift : null;
   }
 
+  var statusMarkup = '';
+  function paintStatus(bar, cls, main, sub) {
+    if (bar.className !== cls) bar.className = cls;
+    var html = main + '<small>' + sub + '</small>';
+    if (html !== statusMarkup) { bar.innerHTML = html; statusMarkup = html; }
+  }
+
   function updateStatus() {
     var bar = $('status'), p = S.pos;
     drawGps();
     if (!S.net) return;
     if (!p) {
-      bar.className = 'pill';
-      if (S.gpsFail === 1 || S.gpsFail === 9) bar.innerHTML = tr('Location is off') + '<small>' + tr('Tap here for how to turn it on') + '</small>';
-      else if (S.watch != null) bar.innerHTML = tr('Finding you…') + '<small>' + tr('Works best outside, away from buildings') + '</small>';
-      else bar.innerHTML = S.practice ? tr('Practice mode') + '<small>' + tr('Tap the map to stand there') + '</small>' : tr('Map only') + '<small>' + tr('Tap the round target button to show where you are') + '</small>';
+      if (S.gpsFail === 1 || S.gpsFail === 9) paintStatus(bar, 'pill', tr('Location is off'), tr('Tap here for how to turn it on'));
+      else if (S.watch != null) paintStatus(bar, 'pill', tr('Finding you…'), tr('Works best outside, away from buildings'));
+      else if (S.practice) paintStatus(bar, 'pill', tr('Practice mode'), tr('Tap the map to stand there'));
+      else paintStatus(bar, 'pill', tr('Map only'), tr('Tap the round target button to show where you are'));
       return;
     }
     var loc = R.locate(S.net, p.lat, p.lon), lift = detectLift(loc), cls = 'pill', main, sub = '';
@@ -765,8 +799,7 @@
       main = tr('Away from the runs');
       sub = tag + (loc.nearRun && loc.runDist < 20000 ? tr('Nearest run is {dist} away', { dist: metres(loc.runDist) }) : tr('Outside the Niseko map')) + weak;
     }
-    bar.className = cls;
-    bar.innerHTML = main + '<small>' + sub + '</small>';
+    paintStatus(bar, cls, main, sub);
   }
 
   /* ------------------------------------------------------------------ way-finding */
@@ -930,19 +963,60 @@
     showIdle();
     emit('tab', id);
   }
+  var sheetKey = '', sheetSizes = Object.create(null), sheetDrag = null, sheetRender = 0;
+  var sheetLimits = { small: 134, large: 360 }, sheetClickSuppressed = false;
   function sizeSide() {
     requestAnimationFrame(function () {
-      var h = ($('sheet').offsetHeight + $('tabs').offsetHeight + 10) + 'px';
+      var h = (window.innerHeight - $('sheet').getBoundingClientRect().top + 10) + 'px';
       $('side').style.bottom = h;
       $('sideL').style.bottom = h;
     });
   }
+  function setSheetSmall(small) {
+    sheetSizes[sheetKey] = small;
+    $('sheet').classList.toggle('is-small', small);
+    $('sheet-grab').setAttribute('aria-expanded', String(!small));
+    $('sheet-grab-label').textContent = tr(small ? 'More' : 'Show less');
+    sizeSide();
+    if (S.follow && S.pos && S.ready) requestAnimationFrame(function () { map.easeTo({ center: [S.pos.lon, S.pos.lat], duration: 250, offset: visibleOffset() }); });
+  }
+  function finishSheetDrag(cancelled) {
+    if (!sheetDrag) return;
+    var drag = sheetDrag;
+    sheetDrag = null;
+    var delta = drag.y - drag.startY;
+    // A deliberate pull works even when short content has not filled the expanded sheet.
+    var small = cancelled || !drag.moved ? drag.small : Math.abs(delta) >= 28 ? delta > 0 :
+      drag.height < (sheetLimits.small + sheetLimits.large) / 2;
+    $('sheet').style.removeProperty('height');
+    $('sheet').classList.remove('is-dragging');
+    sheetClickSuppressed = drag.moved;
+    setSheetSmall(small);
+    var grab = $('sheet-grab');
+    if (grab.hasPointerCapture(drag.id)) grab.releasePointerCapture(drag.id);
+  }
+  function sizeSheet() {
+    if (sheetDrag) finishSheetDrag(true);
+    var viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    var bottom = window.innerHeight - $('tabs').getBoundingClientRect().top;
+    // The sheet and tab bar together occupy at most half a phone, including its safe area.
+    sheetLimits.large = Math.max(60, Math.min(420, viewport / 2 - bottom));
+    sheetLimits.small = Math.min(126, sheetLimits.large * 0.6);
+    $('sheet').style.setProperty('--sheet-expanded', sheetLimits.large + 'px');
+    $('sheet').style.setProperty('--sheet-collapsed', sheetLimits.small + 'px');
+    sizeSide();
+  }
   function sheet(html, view) {
+    var key = S.tab + ':' + view, same = key === sheetKey;
+    if (!same && sheetDrag) finishSheetDrag(true);
+    var body = $('sheet-body'), scroll = same ? body.scrollTop : 0, render = ++sheetRender;
+    sheetKey = key;
     S.view = view;
-    var body = $('sheet-body');
     body.innerHTML = html;
-    body.scrollTop = 0;
-    $('sheet').classList.remove('is-small');
+    body.scrollTop = scroll;
+    // Tab renderers fill the returned body after this call. Restore after that fill as well.
+    requestAnimationFrame(function () { if (render === sheetRender) body.scrollTop = scroll; });
+    setSheetSmall(!!sheetSizes[key]);
     document.body.classList.toggle('sheet-open', view !== 'idle');
     document.body.setAttribute('data-view', view);
     sizeSide();
@@ -1324,14 +1398,19 @@
     var st = startPoint();
     if (!st) return null;
     var d = S.data, o = opts(), good = [], trap = [], hard = [], none = [], off = [];
+    var open = [];
     d.lifts.forEach(function (l, i) {
       if (l.resort === 'Moiwa') return;
-      if (S.blockedLifts && S.blockedLifts[l.id]) { off.push({ i: i, lift: l }); return; }
-      var plan = R.plan(S.net, st.node, [l.b], o);
-      var item = { i: i, lift: l, plan: plan };
+      var item = { i: i, lift: l };
+      if (S.blockedLifts && S.blockedLifts[l.id]) off.push(item);
+      else open.push(item);
+    });
+    var plans = R.planMany(S.net, st.node, open.map(function (x) { return x.lift.b; }), o);
+    open.forEach(function (item, i) {
+      var plan = item.plan = plans[i];
       if (!plan) none.push(item);
       else if (!plan.clean) hard.push(item);
-      else if (S.liftSafe && !S.liftSafe[i].ok) trap.push(item);
+      else if (S.liftSafe && !S.liftSafe[item.i].ok) trap.push(item);
       else good.push(item);
     });
     function byTime(a, b) { return a.plan.minutes - b.plan.minutes; }
@@ -1627,7 +1706,52 @@
     if (b.getAttribute('data-tab') === S.tab && S.view !== 'idle') { back(); return; }
     setTab(b.getAttribute('data-tab'));
   });
-  $('sheet-grab').addEventListener('click', function () { $('sheet').classList.toggle('is-small'); sizeSide(); });
+  $('sheet-grab').addEventListener('pointerdown', function (ev) {
+    if (!ev.isPrimary || ev.button !== 0) return;
+    sheetClickSuppressed = false;
+    sheetDrag = { id: ev.pointerId, startY: ev.clientY, y: ev.clientY,
+      startHeight: $('sheet').getBoundingClientRect().height,
+      height: $('sheet').getBoundingClientRect().height,
+      small: $('sheet').classList.contains('is-small'), moved: false };
+    this.setPointerCapture(ev.pointerId);
+  });
+  $('sheet-grab').addEventListener('pointermove', function (ev) {
+    if (!sheetDrag || ev.pointerId !== sheetDrag.id) return;
+    sheetDrag.y = ev.clientY;
+    var delta = sheetDrag.y - sheetDrag.startY;
+    if (!sheetDrag.moved && Math.abs(delta) < 6) return;
+    sheetDrag.moved = true;
+    sheetDrag.height = Math.max(sheetLimits.small, Math.min(sheetLimits.large, sheetDrag.startHeight - delta));
+    $('sheet').classList.add('is-dragging');
+    $('sheet').style.height = sheetDrag.height + 'px';
+    ev.preventDefault();
+    sizeSide();
+  });
+  $('sheet-grab').addEventListener('pointerup', function (ev) {
+    if (!sheetDrag || ev.pointerId !== sheetDrag.id) return;
+    if (sheetDrag.moved) ev.preventDefault();
+    finishSheetDrag(false);
+  });
+  ['pointercancel', 'lostpointercapture'].forEach(function (name) {
+    $('sheet-grab').addEventListener(name, function (ev) {
+      if (sheetDrag && ev.pointerId === sheetDrag.id) finishSheetDrag(true);
+    });
+  });
+  $('sheet-grab').addEventListener('click', function (ev) {
+    // A drag's compatibility click must not toggle the sheet straight back open.
+    if (sheetClickSuppressed && ev.detail !== 0) { sheetClickSuppressed = false; return; }
+    setSheetSmall(!$('sheet').classList.contains('is-small'));
+  });
+  $('sheet-grab').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown' && ev.key !== 'Escape') return;
+    ev.preventDefault();
+    finishSheetDrag(true);
+    setSheetSmall(ev.key !== 'ArrowUp');
+  });
+  window.addEventListener('resize', sizeSheet);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', sizeSheet);
+  if (window.ResizeObserver) new ResizeObserver(sizeSide).observe($('sheet'));
+  sizeSheet();
   $('btn-look').addEventListener('click', function () { if (S.view === 'look') back(); else showLook(); });
   $('btn-view').addEventListener('click', function () { S.tilt = !S.tilt; store.set('tilt2', S.tilt); applyTilt(); toast(S.tilt ? tr('3D view. Two fingers turn and tilt.') : tr('Flat view.')); });
   $('btn-compass').addEventListener('click', function () {
@@ -1725,7 +1849,7 @@
       var at = query.get('at').split(',').map(Number);
       S.practice = true;
       setPos({ lat: at[0], lon: at[1], acc: 5, source: 'pretend', t: Date.now() });
-      map.jumpTo({ center: [at[1], at[0]], zoom: 15, bearing: summitBearing(at[0], at[1]) });
+      map.easeTo({ center: [at[1], at[0]], zoom: 15, bearing: summitBearing(at[0], at[1]), offset: visibleOffset(), duration: 0 });
     } else if (S.started) {
       startGPS();
       setFollow('fixed');

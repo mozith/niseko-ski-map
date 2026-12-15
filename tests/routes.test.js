@@ -1,6 +1,7 @@
 /* Checks the way-finder against the built map data.  Run:  node tests/routes.test.js [--all] */
 const path = require('path');
 const fs = require('fs');
+const assert = require('node:assert/strict');
 const R = require(path.join(__dirname, '..', 'docs', 'route.js'));
 const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'data.json'), 'utf8'));
 const net = R.prepare(data);
@@ -59,6 +60,19 @@ console.log('  green all the way:', summary.green.join(', ') || '-');
 console.log('  needs a red run:  ', summary.red.join(', ') || '-');
 console.log('  needs a black run:', summary.black.join(', ') || '-');
 console.log('  no way found:     ', summary.none.join(', ') || '-');
+
+// The list of destinations must agree with the route you get when you tap one.
+const goals = data.lifts.map((l) => l.b);
+for (const start of [lift('Ace Family Quad #1').b, lift('King Gondola').t, lift('Hanazono Hooded Lift #1').b]) {
+  for (const options of [
+    { level: 0, board: false },
+    { level: 1, board: true, closedLifts: { [lift('King Gondola').id]: true } },
+    { level: 3, board: false, closedRuns: { [data.runs[0].id]: true } }
+  ]) {
+    assert.deepEqual(R.planMany(net, start, goals, options), goals.map((goal) => R.plan(net, start, [goal], options)));
+  }
+}
+console.log('  batched plans agree with individual routes at every lift');
 
 console.log('\n== Where am I? ==');
 const fam = data.runs.find((r) => r.name === 'Family' && r.resort === 'Grand Hirafu');

@@ -800,7 +800,10 @@
     });
     html += storageLine() + '<p class="fine">' + T('Days are kept on this phone only. Numbers come from the phone’s GPS and can be a little off.') + '</p>';
     var keep = document.getElementById('sheet-body') ? document.getElementById('sheet-body').scrollTop : 0;
-    show(html, VIEW_LIST);
+    // A day in progress is saved every minute. If nothing on the list changed, leave it alone so a tap is never lost.
+    var cur = document.getElementById('lb-root');
+    if (cur && cur.__lbList === html) return;
+    show(html, VIEW_LIST).__lbList = html;
     var sb = document.getElementById('sheet-body');
     if (sb && keep) sb.scrollTop = keep;
   }

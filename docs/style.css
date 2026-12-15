@@ -74,7 +74,7 @@ ol.how li { margin: 0 0 7px; }
   box-shadow: 0 -6px 24px rgba(28, 27, 25, .14);
 }
 #sheet-idle { display: flex; gap: 10px; align-items: stretch; }
-#sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+#sheet-body { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .big {
   flex: 1; min-height: 56px; border-radius: 14px; border: 1.5px solid var(--ink);
   background: var(--ink); color: var(--paper); font-weight: 700; font-size: 19px; padding: 10px 16px; width: 100%;
@@ -226,10 +226,14 @@ ol.steps .m { flex: none; font-weight: 600; font-size: 15px; color: var(--soft);
 .k-tab.is-active { color: #1667e0; }
 .k-tab-icon { position: relative; display: grid; place-items: center; height: 26px; }
 .k-tab-badge { position: absolute; right: -6px; top: -1px; width: 9px; height: 9px; border-radius: 50%; background: #e5343a; border: 2px solid #fff; }
-#sheet { bottom: calc(var(--tabs-h) + var(--safe-b)); padding: 4px 12px 12px; max-height: 58vh; }
-#sheet.is-small #sheet-body { max-height: 74px; overflow: hidden; }
-#sheet-grab { display: block; width: 100%; height: 18px; border: 0; background: none; padding: 0; flex: none; }
-#sheet-grab i { display: block; width: 40px; height: 5px; border-radius: 3px; background: #cfd6e0; margin: 5px auto 0; }
+#sheet { bottom: calc(var(--tabs-h) + var(--safe-b)); padding: 4px 12px 12px; max-height: var(--sheet-expanded, 42vh); }
+#sheet.is-small { max-height: var(--sheet-collapsed, 134px); }
+#sheet.is-dragging { max-height: var(--sheet-expanded, 42vh); }
+/* Keep the grab target outside scrolling content, large enough for a gloved tap. */
+#sheet #sheet-grab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; height: 44px; border: 0; background: none; padding: 0; flex: none; touch-action: none; cursor: ns-resize; }
+#sheet #sheet-grab i { display: block; width: 40px; height: 5px; border-radius: 3px; background: #a6b5c8; margin: 0; }
+#sheet-grab-label { font-size: 11px; line-height: 14px; color: #5b6b85; }
+#sheet-grab:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 10px; }
 #side, #sideL { position: fixed; z-index: 500; display: flex; flex-direction: column; gap: 10px; align-items: center; bottom: 320px; }
 #side { right: 10px; }
 #sideL { left: 10px; align-items: flex-start; }
@@ -297,3 +301,5 @@ body.sheet-open .extra { display: none; }
 .turn.is-small .turn-text b { font-size: 16.5px; }
 .lang-link { font-size: 15px; padding: 6px 12px; margin-top: -4px; }
 html.is-zh body { font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif; }
+/* collapsed panel: fade out whatever is cut off, so it reads as "more below", not as a broken row */
+#sheet.is-small #sheet-body { -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); }

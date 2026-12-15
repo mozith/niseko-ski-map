@@ -216,7 +216,8 @@ const scenarios = [
       await t.ready();
       await t.expect('document.getElementById("welcome").hidden === true', 'no welcome card on the second open');
       await t.expect(`__ski.look === ${JSON.stringify(look)} && __ski.look === 'trail'`, 'the default look (trail map) is on');
-      await t.expect(RUNS_DRAWN, 'more than 20 runs are drawn without the outside hosts');
+      // the second open zooms in on you, so count what is loaded as well as what is on screen
+      await t.expect(`__map.queryRenderedFeatures({ layers: ['runs-line'] }).length > 5 && __map.querySourceFeatures('runs').length > 20`, 'runs are drawn without the outside hosts');
       await t.expect(`__ski.live.ok === false`, 'the app knows the lift feed did not answer');
       await t.waitFor(`!!__ski.pos && __ski.pos.source === 'gps'`, 'the blue dot to come back by itself', 12000);
       await t.tap('#sheet-body [data-tile="lifts"]');

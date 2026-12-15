@@ -253,8 +253,8 @@ async function openPage(chrome, opt) {
   /** The app is ready, the runs are drawn and the map has had a moment. */
   t.ready = async (timeout) => {
     begin('wait for the map to be ready with runs drawn');
-    const v = await poll(`!!(window.__ski && __ski.ready && window.__map && __map.queryRenderedFeatures({ layers: ['runs-line'] }).length > 20)`, timeout || 30000);
-    if (v !== true) throw new StepError('the map was not ready with more than 20 runs drawn after ' + ((timeout || 30000) / 1000) + ' s' + (v && v.__error ? '  [' + v.__error + ']' : '') + '   state: ' + await state());
+    const v = await poll(`!!(window.__ski && __ski.ready && window.__map && __map.queryRenderedFeatures({ layers: ['runs-line'] }).length > 5 && __map.querySourceFeatures('runs').length > 20)`, timeout || 30000);
+    if (v !== true) throw new StepError('the map was not ready with runs drawn (over 5 on screen, over 20 loaded) after ' + ((timeout || 30000) / 1000) + ' s' + (v && v.__error ? '  [' + v.__error + ']' : '') + '   state: ' + await state());
     await settle(5000);
   };
   /** Tap like a finger: real touch events at the middle of the element, after scrolling it into view. */
