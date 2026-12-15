@@ -322,10 +322,26 @@
   function locate(net, lat, lon) {
     var d = net.data, i, hit;
     var run = null, runD = Infinity, lift = null, liftD = Infinity, liftAt = 0, area = null;
+    var close = [];
     for (i = 0; i < d.runs.length; i++) {
       if (!inBox(lat, lon, net.runBox[i], 0.003)) continue;
       hit = toLine(lat, lon, d.runs[i].pts);
+      close.push([hit.d, i]);
       if (hit.d < runD) { runD = hit.d; run = i; }
+    }
+    // Where runs share the same strip of snow (within 4 m of each other), name the easiest one,
+    // so a beginner on a green run is not told it is red just because a red run joins it there.
+    var also = [];
+    if (run !== null) {
+      close.forEach(function (c) {
+        if (c[1] === run || c[0] > runD + 4) return;
+        var r = d.runs[c[1]];
+        if (r.diff < d.runs[run].diff || (r.diff === d.runs[run].diff && !d.runs[run].name && r.name)) run = c[1];
+      });
+      close.forEach(function (c) {
+        var r = d.runs[c[1]];
+        if (c[0] <= runD + 4 && r.name && r.name !== d.runs[run].name && also.indexOf(r.name) < 0) also.push(r.name);
+      });
     }
     for (i = 0; i < d.areas.length; i++) {
       if (!inBox(lat, lon, net.areaBox[i], 0)) continue;
@@ -358,6 +374,7 @@
       res.run = d.runs[run];
     }
     res.nearRun = run !== null ? d.runs[run] : null;
+    res.also = also;     // other runs on the same strip of snow
     return res;
   }
 

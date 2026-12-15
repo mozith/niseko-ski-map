@@ -641,7 +641,9 @@
   }
   function onFixError(e) {
     S.gpsFail = e.code;
-    if (e.code === 1) { updateStatus(); locationHelp(); }
+    // refused: open the help, unless the person is in the middle of something else (joining the family, say);
+    // the status bar then says location is off, and tapping it opens the same help
+    if (e.code === 1) { updateStatus(); if (S.view === 'idle' || S.view === 'need' || S.view === 'lochelp') locationHelp(); }
     else if (!S.pos) updateStatus();
   }
   /* force = true starts over, so a second press asks the phone again instead of doing nothing. */
@@ -755,7 +757,7 @@
       var r = loc.run, above = r.diff > S.level;
       cls += ' d' + r.diff + (above ? ' alarm' : '');
       main = esc(r.name || tr('Unnamed trail'));
-      sub = tag + runWord(r.diff) + (above ? ' · ' + tr('ABOVE YOUR LEVEL') : '') + weak;
+      sub = tag + runWord(r.diff) + (above ? ' · ' + tr('ABOVE YOUR LEVEL') : '') + (loc.also && loc.also.length && !r.byArea ? ' · ' + tr('shared with {name}', { name: esc(loc.also[0]) }) : '') + weak;
     } else if (loc.nearRun && loc.runDist < 400) {
       main = tr('Not on a marked run');
       sub = tag + tr('Nearest: {name} ({level}), {dist}', { name: esc(loc.nearRun.name || tr('a trail')), level: diffLow(loc.nearRun.diff), dist: metres(loc.runDist) }) + weak;
@@ -1671,7 +1673,8 @@
     $('welcome').hidden = true;
     S.started = true; store.set('started', true);
     if (S.data) { recheck(); refresh(); }
-    showIdle();
+    // a panel opened from a link (joining the family group, say) stays open
+    if (S.view === 'idle') showIdle();
     if (withLocation) { startCompass(); startGPS(true); setFollow('fixed'); }
     updateStatus();
   }

@@ -2,6 +2,7 @@
    nearby, run and lift cards, directions, settings, map look, the key, location help, toasts.
    Keys are the English texts in the code, character for character. Run, lift and place names stay in English. */
 SkiI18n.add('zh', {
+  'shared with {name}': '与 {name} 同一段',
   /* ---- units and level words (Ski.fmt, used by every screen) */
   '{n} km': '{n} 公里',
   '{n} m': '{n} 米',
