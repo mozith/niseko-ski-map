@@ -40,6 +40,8 @@ A plain web page: no build step, no npm packages in the page, no framework. Ever
 
 Script order in `index.html`: maplibre, icons, route, motion, app (core), then each `-core.js`, then each screen file.
 
+Routes (16 Dec): `SkiRoute.planVia(net, start, stops, opts)` plans leg by leg through stops (each a list of goal nodes) and returns the usual plan plus `legs`; `planLap` is "ride this lift up, the easy way back down to its bottom". The Go tab's From / To card keeps its choices in `Ski.state.plan` (`from` null means where you are); a route planned from somewhere else has `route.preview` and does not follow the dot. `progress()` measures to each step's line, so a gondola ride is on the way all along.
+
 Positions (16 Dec): `Ski.state.pos` is the smoothed position; the phone's own reading is `pos.raw` (the day recorder uses it). `Ski.state.lock` is the lift you are riding, if any (`lift`, `on` up or down, `at` 0 to 1, `secsLeft`). The dot glides and the camera follows once a screen frame; nothing else should move the camera while following.
 
 Friends loads `live-link.js` after `friends-core.js`. The `easyway-live-relay` meta tag in `docs/index.html` points at the Worker's `wss://` endpoint ending in `/friends`. The fast channel sends encrypted updates while the map is open, at most once every three seconds. It derives a separate room ID from the family code. The Worker forwards ciphertext between connected peers without storing the updates. The existing ntfy relay continues to carry updates for late joiners and older clients.

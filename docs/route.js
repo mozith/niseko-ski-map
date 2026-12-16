@@ -401,25 +401,61 @@
     return res;
   }
 
-  /* Where you are along a planned route: which step, and how far to the end of it. */
-  function progress(net, planned, lat, lon) {
-    var N = net.data.graph.nodes, best = { d: Infinity, step: 0, at: 0 };
+  /* A way through stops, one leg after another (16 Dec, Charlie: "take the gondola to the top but still take the
+     green lane down"). stops is a list of goal lists: [[node], [node, node], ...]. Each leg is planned like plan(),
+     from where the last one ended. Null if any leg has no way at all. legs[i] = { from, to } step indexes. */
+  function planVia(net, start, stops, o) {
+    var at = start, out = { steps: [], minutes: 0, above: 0, skiMetres: 0, clean: true, rideDown: false, legs: [] }, secs = 0;
+    for (var i = 0; i < stops.length; i++) {
+      var p = plan(net, at, stops[i], o);
+      if (!p) return null;
+      out.legs.push({ from: out.steps.length, to: out.steps.length + p.steps.length - 1, end: p.path.end, clean: p.clean });
+      out.steps = out.steps.concat(p.steps);
+      p.steps.forEach(function (s) { secs += s.seconds || 0; });
+      out.above += p.above; out.skiMetres += p.skiMetres; out.clean = out.clean && p.clean; out.rideDown = out.rideDown || p.rideDown;
+      at = p.path.end;
+    }
+    out.minutes = Math.max(1, Math.round(secs / 60));
+    out.path = { start: start, end: at };
+    return out;
+  }
+  /* Ride one lift up, then the easy way back down to its bottom, starting from wherever you are. */
+  function planLap(net, start, liftIndex, o) {
+    var l = net.data.lifts[liftIndex];
+    var p = planVia(net, start, [[l.b], [l.t], [l.b]], o);
+    if (!p) return null;
+    p.rides = p.steps.some(function (s) { return s.kind === 'up' && s.lift === liftIndex; });
+    var down = p.legs[2];
+    p.down = { clean: down.clean, steps: p.steps.slice(down.from, down.to + 1) };
+    return p;
+  }
+
+  /* Where you are along a planned route: which step, and how far to the end of it.
+     fromStep and toStep (optional) only look at those steps, so a way that comes back to where it started does not
+     jump to its end at the start. */
+  function progress(net, planned, lat, lon, fromStep, toStep) {
+    // measured to the line of each step, not to its corner points: a gondola is one straight line from bottom to
+    // top, and halfway up you are on it, not 800 m from both ends (16 Dec)
+    var last = planned.steps.length - 1, lo = Math.max(0, Math.min(fromStep || 0, last)), hi = toStep == null ? last : Math.min(toStep, last);
+    var N = net.data.graph.nodes, best = { d: Infinity, step: lo, at: 0, t: 0 };
     planned.steps.forEach(function (s, si) {
-      for (var i = 0; i < s.nodes.length; i++) {
-        var n = N[s.nodes[i]], dd = dist(lat, lon, n[0], n[1]);
-        if (dd < best.d) best = { d: dd, step: si, at: i };
+      if (si < lo || si > hi) return;
+      var n = s.nodes.length;
+      for (var i = 0; i < Math.max(1, n - 1); i++) {
+        var a = N[s.nodes[i]], b = N[s.nodes[Math.min(i + 1, n - 1)]], h = toSegment(lat, lon, a[0], a[1], b[0], b[1]);
+        if (h.d < best.d) best = { d: h.d, step: si, at: i, t: h.t };
       }
     });
     var s = planned.steps[best.step], left = 0;
     for (var i = best.at; i + 1 < s.nodes.length; i++) {
-      var a = N[s.nodes[i]], b = N[s.nodes[i + 1]];
-      left += dist(a[0], a[1], b[0], b[1]);
+      var p = N[s.nodes[i]], q = N[s.nodes[i + 1]], seg = dist(p[0], p[1], q[0], q[1]);
+      left += i === best.at ? seg * (1 - best.t) : seg;
     }
     return { step: best.step, off: best.d, left: Math.round(left) };
   }
 
   return {
-    prepare: prepare, plan: plan, planMany: planMany, search: search, steps: steps, reachable: reachable,
+    prepare: prepare, plan: plan, planMany: planMany, planVia: planVia, planLap: planLap, search: search, steps: steps, reachable: reachable,
     nearestNode: nearestNode, locate: locate, progress: progress,
     dist: dist, bearing: bearing, toLine: toLine, edgeCost: edgeCost,
     T_RUN: T_RUN, T_UP: T_UP, T_DOWN: T_DOWN, T_LINK: T_LINK, F_FLAT: F_FLAT, F_WALK: F_WALK

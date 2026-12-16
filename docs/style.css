@@ -314,3 +314,15 @@ html.is-zh body { font-family: -apple-system, "PingFang SC", "Hiragino Sans GB",
 .key-s { flex: none; display: block; }
 .key-b { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; margin-left: -37px; margin-right: 11px; box-shadow: 0 0 0 2px #fff; }
 .key-row > .key-b:first-child { margin-left: 11px; margin-right: 11px; }
+
+/* From / To on the Go tab (16 Dec) */
+.plan-card { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; padding: 6px; border-radius: 18px; background: var(--k-surface-2, #f3f6fa); }
+.plan-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.plan-f { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 48px; padding: 10px 12px; border: 0; border-radius: 13px; background: var(--k-surface, #fff); color: var(--k-ink, #12151c); text-align: left; font: inherit; }
+.plan-f b { flex: 1; min-width: 0; font-weight: 650; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-f.is-empty b { color: var(--k-accent, #1f6fe0); }
+.plan-l { flex: none; width: 40px; font-size: 13px; font-weight: 600; color: var(--k-ink-2, #5b6372); }
+.plan-via { display: flex; gap: 6px; }
+.plan-x { flex: none; width: 48px; border: 0; border-radius: 13px; background: var(--k-surface, #fff); font-size: 22px; color: var(--k-ink-2, #5b6372); }
+.plan-swap { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--k-surface, #fff); color: var(--k-ink, #12151c); display: grid; place-items: center; }
+.plan-btns { margin: 0 0 6px; }

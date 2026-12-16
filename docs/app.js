@@ -68,6 +68,8 @@
     liftTrack: null, keepOn: false, wakeLock: null, view: 'idle', small: false, compassOn: false,
     live: { ok: false, at: 0, lifts: {}, runs: {} }, useLive: store.get('useLive', true), blockedLifts: null
   };
+  S.plan = { from: null, via: null, to: null };     // the From / To card on the Go tab (from null = where I am)
+  S.pick = null;                                    // 'from', 'to' or 'via' while choosing a place for the card
   window.__ski = S;
 
   function opts() { return { level: S.level, board: S.ride === 'board', closedLifts: S.blockedLifts || S.closed.lifts, closedRuns: S.closed.runs }; }
@@ -1000,7 +1002,10 @@
       else toast(tr('No way found from here to {name}.', { name: goal.name }));
       return false;
     }
-    S.route = { goal: goal, plan: plan, step: 0, left: null, walkIn: st.d > 70 ? st.d : 0 };
+    return startRoute({ goal: goal, plan: plan, step: 0, left: null, walkIn: st.d > 70 ? st.d : 0 }, quiet);
+  }
+  function startRoute(r, quiet) {
+    S.route = r;
     S.offCount = 0;
     pin('info', null);
     drawRoute();
@@ -1012,23 +1017,128 @@
     updateRouteProgress();
     return true;
   }
+
+  /* ---- From / To (16 Dec, Charlie: "map everything from places to places, ex how to take the gondola to the top
+     but still take the green lane down"). spec: { name, title?, stops: [[node], ...], from: place or null (where I am),
+     ride: lift index that must be ridden (a lap), goalLift }. */
+  function goPlan(spec, quiet) {
+    var st = spec.from ? { node: spec.from.nodes[0], d: 0 } : startPoint();
+    if (!st) { needLocation(); return false; }
+    var plan = R.planVia(S.net, st.node, spec.stops, opts());
+    if (!plan) { toast(tr('No way found from here to {name}.', { name: spec.name })); return false; }
+    if (spec.ride != null && !plan.steps.some(function (x) { return x.kind === 'up' && x.lift === spec.ride; })) {
+      toast(tr('{name} is not running, so this lap is not possible now.', { name: S.data.lifts[spec.ride].name }));
+      return false;
+    }
+    if (!plan.steps.length) { toast(tr('You are already there.')); return false; }
+    return startRoute({ goal: { name: spec.name, nodes: spec.stops[spec.stops.length - 1], lift: spec.goalLift }, plan: plan, step: 0, left: null,
+      walkIn: !spec.from && st.d > 70 ? st.d : 0, spec: spec, preview: !!spec.from }, quiet);
+  }
+  /* After going off the way: plan again from here, keeping the stops not reached yet. */
+  function replanRest() {
+    var r = S.route, legs = r.plan.legs || [], k = 0;
+    while (k < legs.length - 1 && legs[k].to < r.step) k++;
+    var rest = Object.assign({}, r.spec, { from: null, stops: r.spec.stops.slice(k) });
+    if (k > 1) delete rest.ride;
+    return goPlan(rest, true);
+  }
+  function planFromCard(quiet) {
+    var P = S.plan;
+    if (!P.to) return false;
+    return goPlan({ name: P.via ? tr('{to}, via {via}', { to: P.to.name, via: P.via.name }) : P.to.name,
+      stops: (P.via ? [P.via.nodes] : []).concat([P.to.nodes]), from: P.from, goalLift: P.to.lift }, quiet);
+  }
+  function lapSpec(i) {
+    var l = S.data.lifts[i];
+    return { name: l.name, title: tr('Up {name} and back down', { name: l.name }), stops: [[l.b], [l.t], [l.b]], from: S.plan.from, ride: i };
+  }
+  /* A place chosen for the card, from a search result. Null when it is too far from the runs to plan. */
+  function placeFromHit(hit) {
+    var d = S.data, n;
+    if (hit.kind === 'home') { n = snap(S.home.lat, S.home.lon, 400); return n && { name: tr('My lodge'), nodes: [n.node], lat: S.home.lat, lon: S.home.lon }; }
+    if (hit.kind === 'lift') { var l = d.lifts[hit.i]; return { name: l.name, nodes: [l.b], lat: l.pts[0][0], lon: l.pts[0][1], lift: hit.i }; }
+    if (hit.kind === 'top') { var t = d.lifts[hit.i]; return { name: hit.name, nodes: [t.t], lat: hit.lat, lon: hit.lon }; }
+    if (hit.kind === 'run') { var p0 = hit.run.pts[0], nn = R.nearestNode(S.net, p0[0], p0[1], 150); return nn && { name: hit.name, nodes: [nn.node], lat: p0[0], lon: p0[1] }; }
+    n = snap(hit.lat, hit.lon, 350);
+    return n && { name: hit.name, nodes: [n.node], lat: hit.lat, lon: hit.lon };
+  }
+  function choosePlace(field, place, me) {
+    if (me && field !== 'from') {
+      var st = startPoint();
+      if (!st) { needLocation(); return; }
+      place = { name: tr('Where I am now'), nodes: [st.node], lat: S.pos.lat, lon: S.pos.lon };
+    }
+    if (!me && !place) { toast(tr('That spot is too far from the runs to plan a way.')); return; }
+    S.plan[field] = me && field === 'from' ? null : place;
+    S.pick = null;
+    if (S.route) endRouteQuiet();
+    if (S.plan.to && (S.plan.from || S.pos)) planFromCard();
+    else setTab('go');
+  }
+  function endRouteQuiet() { S.route = null; drawRoute(); emit('route', null); }
+
+  var SWAP_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4v15m0 0-4-4m4 4 4-4M16 20V5m0 0-4 4m4-4 4 4"/></svg>';
+  function planCardHtml() {
+    var P = S.plan;
+    var field = function (act, label, value, empty) {
+      return '<button type="button" class="plan-f' + (empty ? ' is-empty' : '') + '" data-act="' + act + '"><span class="plan-l">' + label + '</span><b>' + esc(value) + '</b></button>';
+    };
+    var html = '<div class="plan-card" id="plan-card"><div class="plan-fields">' +
+      field('pick-from', tr('From'), P.from ? P.from.name : tr('My location'), false) +
+      (P.via ? '<div class="plan-via">' + field('pick-via', trAs('Stop (a place on the way)', 'Stop'), P.via.name, false) +
+        '<button type="button" class="plan-x" data-act="plan-clear-via" aria-label="' + esc(tr('Remove the stop')) + '">×</button></div>' : '') +
+      field('pick-to', tr('To'), P.to ? P.to.name : tr('Choose where to go'), !P.to) +
+      '</div><button type="button" class="plan-swap" data-act="plan-swap" aria-label="' + esc(tr('Swap start and end')) + '">' + SWAP_SVG + '</button></div>';
+    if (P.to) html += '<div class="btns plan-btns">' + (P.via ? '' : '<button type="button" class="big ghost" data-act="pick-via">' + tr('Add a stop') + '</button>') +
+      '<button type="button" class="big" data-act="plan-go">' + tr('Show the way') + '</button></div>';
+    return html;
+  }
+  /* "Up and back": ride a lift up, then the easy way back down to its bottom. The ride up and the way down do not
+     depend on where you are, so they are kept; only getting to each lift is worked out again. */
+  var lapParts = { key: '', up: null, down: null };
+  function lapsHtml() {
+    var st = S.plan.from ? { node: S.plan.from.nodes[0] } : startPoint();
+    if (!st) return '';
+    var d = S.data, o = opts(), key = JSON.stringify(o);
+    if (lapParts.key !== key) {
+      lapParts = { key: key, up: d.lifts.map(function (l) { return R.plan(S.net, l.b, [l.t], o); }), down: d.lifts.map(function (l) { return R.plan(S.net, l.t, [l.b], o); }) };
+    }
+    var to = R.planMany(S.net, st.node, d.lifts.map(function (l) { return l.b; }), o), list = [];
+    d.lifts.forEach(function (l, i) {
+      if (l.resort === 'Moiwa' || l.type === 'magic_carpet' || (S.blockedLifts && S.blockedLifts[l.id])) return;
+      var a = to[i], up = lapParts.up[i], down = lapParts.down[i];
+      if (!a || !a.clean || !up || !down || !down.clean) return;
+      if (!up.steps.some(function (x) { return x.kind === 'up' && x.lift === i; })) return;
+      var secs = 0;
+      [a, up, down].forEach(function (p) { p.steps.forEach(function (x) { secs += x.seconds || 0; }); });
+      list.push({ i: i, l: l, mins: Math.max(1, Math.round(secs / 60)), rideDown: down.rideDown, ski: down.skiMetres, gondola: /gondola|mixed_lift|cable_car/.test(l.type) ? 1 : 0, drop: l.topEle - l.bottomEle });
+    });
+    if (!list.length) return '';
+    list.sort(function (a, b) { return (b.gondola - a.gondola) || (b.drop - a.drop); });
+    return '<h3>' + tr('Up and back down ({level})', { level: levelLow() }) + '</h3><p class="sub">' + tr('Ride a lift up, then the easy way back down to its bottom.') + '</p><div class="rows" id="laps">' +
+      list.slice(0, 12).map(function (x) {
+        var sub = x.rideDown ? tr('Up {up} m, back down by gondola', { up: x.drop }) : tr('Up {up} m, then {dist} of skiing down', { up: x.drop, dist: metres(x.ski) });
+        return '<button class="row" data-lap="' + x.i + '" type="button"><i class="sw lift"></i><span class="t"><b>' + esc(x.l.name) + '</b><span>' + esc(sub) + '</span></span>' +
+          '<span class="m">' + tr('{n} min', { n: x.mins }) + '<span>' + esc(resName(x.l.resort)) + '</span></span></button>';
+      }).join('') + '</div>';
+  }
   function endRoute() { S.route = null; drawRoute(); showIdle(); emit('route', null); }
 
   function updateRouteProgress() {
-    if (!S.route || !S.pos) return;
-    var N = S.data.graph.nodes, end = N[S.route.plan.path.end], p = S.pos;
-    if (R.dist(p.lat, p.lon, end[0], end[1]) < 35) {
+    if (!S.route || !S.pos || S.route.preview) return;
+    var N = S.data.graph.nodes, end = N[S.route.plan.path.end], p = S.pos, legs = S.route.plan.legs, multi = legs && legs.length > 1;
+    if ((!multi || S.route.step >= legs[legs.length - 1].from) && R.dist(p.lat, p.lon, end[0], end[1]) < 35) {
       toast(tr('You have arrived: {name}', { name: S.route.goal.name }));
       endRoute();
       return;
     }
-    var pr = R.progress(S.net, S.route.plan, p.lat, p.lon);
+    var pr = multi ? R.progress(S.net, S.route.plan, p.lat, p.lon, S.route.step, S.route.step + 3) : R.progress(S.net, S.route.plan, p.lat, p.lon);
     var sure = p.source === 'pretend' || (p.acc || 0) < 50;
     if (pr.off > 85 && sure) {
       S.offCount++;
       if (S.offCount >= (p.source === 'pretend' ? 1 : 3)) {
         S.offCount = 0;
-        if (goTo(S.route.goal, true)) toast(tr('New way worked out from where you are now.'));
+        if (S.route.spec ? replanRest() : goTo(S.route.goal, true)) toast(tr('New way worked out from where you are now.'));
         return;
       }
     } else S.offCount = 0;
@@ -1183,6 +1293,7 @@
   }
   /* Show the current tab's own content. */
   function showIdle() {
+    S.pick = null;                 // leaving the place chooser, however it happens
     var t = tabs.filter(function (x) { return x.id === S.tab; })[0] || tabs[0];
     document.body.setAttribute('data-tab', t ? t.id : 'map');
     if (t && t.id === 'go' && S.route) { showRoute(); return; }
@@ -1216,12 +1327,12 @@
     body.innerHTML = html;
   }
   function renderGoTab(body) {
-    var html = destHtml();
+    var html = destHtml(), card = planCardHtml();
     if (html === null) {
-      body.innerHTML = '<div class="k-empty"><b>' + tr('Where are you?') + '</b><p>' + tr('I need to know where you are standing to work out the easy way.') + '</p>' +
+      body.innerHTML = card + (S.plan.from ? lapsHtml() : '') + '<div class="k-empty"><b>' + tr('Where are you?') + '</b><p>' + tr('I need to know where you are standing to work out the easy way.') + '</p>' +
         '<div class="btns"><button class="big" data-act="locate" type="button">' + tr('Use my location') + '</button>' +
         '<button class="big ghost" data-act="practice-on" type="button">' + tr('Practice: I’ll tap the map') + '</button></div></div>';
-    } else body.innerHTML = html;
+    } else body.innerHTML = card + lapsHtml() + html;
   }
   function renderMoreTab(body) {
     var rows = moreItems.slice().sort(byOrder).map(function (m) {
@@ -1240,6 +1351,8 @@
     var d = S.data, items = [], seen = {};
     d.lifts.forEach(function (l, i) {
       items.push({ kind: 'lift', name: l.name, sub: resName(l.resort), i: i, lat: l.pts[0][0], lon: l.pts[0][1], key: norm(l.name + l.resort) });
+      var e = l.pts[l.pts.length - 1];
+      items.push({ kind: 'top', pickOnly: true, name: tr('Top of {name}', { name: l.name }), sub: resName(l.resort), i: i, lat: e[0], lon: e[1], key: norm(l.name + l.resort + 'top') });
     });
     d.runs.slice().sort(function (a, b) { return b.len - a.len; }).forEach(function (r) {
       if (!r.name) return;
@@ -1262,7 +1375,8 @@
     if (!searchItems || (S.scene && !searchItems.scened)) { buildSearch(); searchItems.scened = !!S.scene; }
     var nq = norm(q), here = S.pos || (function () { var c = map.getCenter(); return { lat: c.lat, lon: c.lng }; })();
     var list = searchItems.filter(function (it) {
-      if (searchFilter === 'lift' && it.kind !== 'lift') return false;
+      if (it.pickOnly && !S.pick) return false;
+      if (searchFilter === 'lift' && it.kind !== 'lift' && it.kind !== 'top') return false;
       if (searchFilter === 'open' && !(it.kind === 'lift' && S.data.lifts[it.i]._state && S.data.lifts[it.i]._state.code === 'open')) return false;
       if (searchFilter === 'green' && !(it.kind === 'run' && it.diff === 0)) return false;
       if (searchFilter === 'food' && it.kind !== 'food') return false;
@@ -1279,16 +1393,22 @@
     if (!rows.length) return '<div class="k-empty"><b>' + tr('Nothing found') + '</b><p>' + tr('Try part of a name, like “fam” for Family.') + '</p></div>';
     S.hits = rows;
     return rows.map(function (it, n) {
-      var lead = it.kind === 'run' ? '<i class="sw d' + it.diff + '"></i>' : it.kind === 'lift' ? '<i class="sw lift"></i>' : '<span class="k-row-icon">' + icon(it.kind === 'toilets' ? 'wc' : it.kind === 'firstaid' ? 'firstaid' : it.kind === 'stay' ? 'stay' : it.kind === 'shop' ? 'shop' : 'food', 20) + '</span>';
+      var lead = it.kind === 'run' ? '<i class="sw d' + it.diff + '"></i>' : it.kind === 'lift' || it.kind === 'top' ? '<i class="sw lift"></i>' : '<span class="k-row-icon">' + icon(it.kind === 'toilets' ? 'wc' : it.kind === 'firstaid' ? 'firstaid' : it.kind === 'stay' ? 'stay' : it.kind === 'shop' ? 'shop' : 'food', 20) + '</span>';
       var sub = it.sub;
       if (it.kind === 'run') sub = runWord(it.diff) + ' · ' + it.sub;
-      if (it.kind === 'lift') { var st = S.data.lifts[it.i]._state; sub = (st && st.text ? st.text + ' · ' : tr('Lift') + ' · ') + it.sub; }
+      if (it.kind === 'lift') { var st = S.data.lifts[it.i]._state; sub = (S.pick ? tr('Bottom of the lift') + ' · ' : st && st.text ? st.text + ' · ' : tr('Lift') + ' · ') + it.sub; }
+      if (it.kind === 'top') sub = tr('Top station') + ' · ' + it.sub;
+      if (it.kind === 'run' && S.pick) sub = tr('The top of the run') + ' · ' + sub;
       return '<button type="button" class="row" data-hit="' + n + '">' + lead + '<span class="t"><b>' + esc(it.name) + '</b><span>' + esc(sub) + '</span></span><span class="m">' + metres(it.d) + '</span></button>';
     }).join('');
   }
   function showSearch(q) {
     var chips = [['all', trAs('All (search filter)', 'All')], ['open', tr('Open lifts')], ['lift', trAs('Lifts (search filter)', 'Lifts')], ['green', tr('Green runs')], ['food', tr('Food')], ['toilets', tr('Toilets')], ['stay', tr('Stay')]];
-    var body = sheet(head(tr('Search')) +
+    var pickHead = { from: tr('Start from…'), to: tr('Where to?'), via: tr('Add a stop on the way') }[S.pick];
+    var special = S.pick ? '<div class="rows">' +
+      (S.pick === 'from' || S.pos ? '<button type="button" class="row" data-pickme="1"><span class="k-row-icon">' + icon('locate', 22) + '</span><span class="t"><b>' + tr(S.pick === 'from' ? 'My location' : 'Where I am now') + '</b><span>' + tr('Where the phone says you are') + '</span></span></button>' : '') +
+      (S.home ? '<button type="button" class="row" data-pickhome="1"><span class="k-row-icon">' + icon('home', 22) + '</span><span class="t"><b>' + tr('My lodge') + '</b><span>' + tr('The spot you saved') + '</span></span></button>' : '') + '</div>' : '';
+    var body = sheet(head(pickHead || tr('Search')) + special +
       '<div class="k-search is-input"><span class="k-search-icon">' + icon('search', 20) + '</span><input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="' + esc(tr('Where is…? What’s open…?')) + '" value="' + esc(q || '') + '"></div>' +
       '<div class="k-chips" id="q-chips">' + chips.map(function (c) { return '<button type="button" class="k-chip is-filter' + (c[0] === searchFilter ? ' is-on' : '') + '" data-filter="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
       '<div class="rows" id="q-rows">' + searchHtml(q || '') + '</div>', 'search');
@@ -1549,7 +1669,7 @@
 
   function showRoute() {
     var r = S.route, plan = r.plan, html;
-    var title = tr('To {name}', { name: esc(r.goal.name) });
+    var title = r.spec && r.spec.title ? esc(r.spec.title) : tr('To {name}', { name: esc(r.goal.name) });
     var list = '';
     plan.steps.forEach(function (s, i) {
       if (S.small && (i < r.step || i > r.step + 1)) return;
@@ -1563,6 +1683,8 @@
       '<p class="sub">' + tr('About {n} min', { n: plan.minutes }) + ' · ' + tr('{dist} of skiing', { dist: metres(plan.skiMetres) }) + ' · ' + (plan.steps.length === 1 ? tr('1 step') : tr('{n} steps', { n: plan.steps.length })) +
       (r.walkIn ? ' · ' + tr('starts {dist} from you', { dist: metres(r.walkIn) }) : '') + '</p>' +
       verdict(plan) +
+      (r.preview ? '<p class="verdict note">' + tr('Planned from {from}. Turn-by-turn starts when you plan from where you are.', { from: esc(r.spec.from.name) }) +
+        '</p><div class="btns"><button class="big ghost" data-act="plan-from-me" type="button">' + tr('Plan from where I am') + '</button></div>' : '') +
       (r.goal.lift != null && topWarning(r.goal.lift) ? '<p class="verdict bad">' + tr('Careful: {warning}. Getting to this lift is fine; riding it is not.', { warning: topWarning(r.goal.lift).toLowerCase() }) + '</p>' : '') +
       '<ol class="steps">' + list + '</ol>' +
       '<div class="btns" style="margin-top:8px"><button class="big ghost" data-act="toggle-small" type="button">' + (S.small ? tr('Show all steps') : tr('Show less')) + '</button>' +
@@ -1863,9 +1985,13 @@
     if (b.hasAttribute('data-tile')) { var tl = tiles.filter(function (x) { return x.id === b.getAttribute('data-tile'); })[0]; if (tl && tl.run) tl.run(); return; }
     if (b.hasAttribute('data-more')) { var mi = moreItems.filter(function (x) { return x.id === b.getAttribute('data-more'); })[0]; if (mi && mi.run) mi.run(); return; }
     if (b.hasAttribute('data-filter')) { searchFilter = b.getAttribute('data-filter'); showSearch(($('q') || {}).value || ''); return; }
+    if (b.hasAttribute('data-pickme')) { choosePlace(S.pick, null, true); return; }
+    if (b.hasAttribute('data-pickhome')) { choosePlace(S.pick, placeFromHit({ kind: 'home' })); return; }
+    if (b.hasAttribute('data-lap')) { goPlan(lapSpec(+b.getAttribute('data-lap'))); return; }
     if (b.hasAttribute('data-hit')) {
       var hit = S.hits && S.hits[+b.getAttribute('data-hit')];
       if (!hit) return;
+      if (S.pick) { choosePlace(S.pick, placeFromHit(hit)); return; }
       Ski.mapview.flyTo({ lat: hit.lat, lon: hit.lon, zoom: 15.5 });
       if (hit.kind === 'lift') showInfo({ kind: 'lift', lift: S.data.lifts[hit.i], lat: hit.lat, lon: hit.lon });
       else if (hit.kind === 'run') showInfo({ kind: 'run', run: hit.run, lat: hit.lat, lon: hit.lon });
@@ -1890,6 +2016,18 @@
       case 'key': showKey(); break;
       case 'open-go': setTab('go'); break;
       case 'end': endRoute(); break;
+      case 'pick-from': case 'pick-to': case 'pick-via': S.pick = act.slice(5); searchFilter = 'all'; showSearch(''); break;
+      case 'plan-go': planFromCard(); break;
+      case 'plan-clear-via': S.plan.via = null; if (S.route && S.route.spec && !S.route.spec.ride) endRouteQuiet(); setTab('go'); break;
+      case 'plan-from-me': S.plan.from = null; if (S.route && S.route.spec && S.route.spec.ride != null) goPlan(Object.assign({}, S.route.spec, { from: null })); else planFromCard(); break;
+      case 'plan-swap':
+        var P = S.plan, here = startPoint();
+        var oldFrom = P.from || (here ? { name: tr('Where I am now'), nodes: [here.node], lat: S.pos.lat, lon: S.pos.lon } : null);
+        if (!P.to && !P.from) { toast(tr('Choose where to go first.')); break; }
+        P.from = P.to || null; P.to = oldFrom;
+        if (S.route) endRouteQuiet();
+        if (P.to) planFromCard(); else setTab('go');
+        break;
       case 'fit': fitRoute(); break;
       case 'toggle-small': S.small = !S.small; showRoute(); break;
       case 'locate': showIdle(); locateMe(); break;
