@@ -172,20 +172,23 @@ const near = (p, q, m) => p && dist([p.lat, p.lon], q) <= m;
     check(dist(c1, base) < 60, 'allowed: the map centres on you (in the visible part, above the panel)', Math.round(dist(c1, base)) + ' m off');
     await A.shot('02-allowed-at-lift-base');
 
-    // walk down the Family run, one fix a second, like real GPS
-    const path1 = along(FAMILY.pts, 25);
-    let fixes = 0, onFamily = 0, follow = 0;
-    for (let i = 0; i < path1.length; i += 2) {
+    // ski down the Family run at 8 m/s, one fix a second with the phone's own speed, like real GPS. The dot is
+    // smoothed (js/motion.js), so the check is that every reading reaches the app and the dot keeps up with it.
+    const path1 = along(FAMILY.pts, 8).slice(0, 40);
+    let fixes = 0, close = 0, onFamily = 0, follow = 0;
+    for (let i = 0; i < path1.length; i++) {
       const q = path1[i];
-      await A.geo(q[0], q[1], 6);
-      await sleep(700);
-      const p = await A.eval(POS);
-      if (near(p, q, 3)) fixes++;
+      await A.geo(q[0], q[1], 6, { speed: 8 });
+      await sleep(800);
+      const raw = await A.eval(`__ski.pos && __ski.pos.raw ? { lat: __ski.pos.raw.lat, lon: __ski.pos.raw.lon } : null`);
+      if (raw && near(raw, q, 3)) fixes++;
+      if (near(await A.eval(POS), q, 20)) close++;
       if (/Family/.test(await A.eval(STATUS))) onFamily++;
       if (dist(await A.eval(SEEN), q) < 80) follow++;
     }
-    const steps = Math.ceil(path1.length / 2);
+    const steps = path1.length;
     check(fixes === steps, 'moving: every new position reached the app', fixes + ' of ' + steps);
+    check(close >= steps * 0.9, 'moving: the smoothed dot keeps up with you (within 20 m)', close + ' of ' + steps);
     check(onFamily >= steps * 0.8, 'moving: the status bar names the run (Family) as you ski it', onFamily + ' of ' + steps);
     check(follow >= steps * 0.8, 'moving: the map follows you', follow + ' of ' + steps);
     await A.shot('03-skiing-family');

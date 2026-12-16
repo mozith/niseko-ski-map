@@ -53,6 +53,9 @@ ol.how li { margin: 0 0 7px; }
 .pill.lift { background: var(--lift); color: #fff; border-color: #141d38; }
 .pill.d0 small, .pill.d1 small, .pill.d2 small, .pill.d3 small, .pill.lift small { color: rgba(255, 255, 255, .88); }
 .pill.alarm { animation: alarm 1.1s ease-in-out infinite; }
+/* how far along the lift you are (16 Dec) */
+.pill .ride-bar { display: block; grid-column: 2; height: 6px; margin-top: 7px; border-radius: 3px; background: var(--k-line, #dde3ec); overflow: hidden; }
+.pill .ride-bar b { display: block; height: 100%; border-radius: 3px; background: var(--k-lift, #2a3a66); transition: width .9s linear; }
 @keyframes alarm { 50% { box-shadow: 0 0 0 7px rgba(209, 39, 44, .38); } }
 .round {
   width: 52px; height: 52px; flex: none; border-radius: 50%; border: 1.5px solid var(--ink);

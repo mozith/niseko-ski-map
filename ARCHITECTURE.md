@@ -24,6 +24,7 @@ A plain web page: no build step, no npm packages in the page, no framework. Ever
 |---|---|---|
 | `docs/app.js` | the core: state, events, map, GPS, status bar, tabs, the bottom sheet, way-finder screens, search, lift board | `Ski` |
 | `docs/route.js` | way-finder and "which run am I on" (tested) | `SkiRoute` |
+| `docs/js/motion.js` | steadier location and compass: GPS smoothing, lift lock (dot on the cable, how far up), run name hold, compass arrow (tested: `tests/motion.test.js`) | `SkiMotion` |
 | `docs/js/icons.js` | our own pictograms | `SkiIcons` |
 | `docs/css/kit.css` | the design kit: colours, type, every shared component (`k-` classes) | |
 | `docs/js/record-core.js` | position samples in, lifts, runs and stats out | `SkiRecord` |
@@ -37,7 +38,9 @@ A plain web page: no build step, no npm packages in the page, no framework. Ever
 | `docs/slope/` | steepness overlay tiles and `legend.json` | |
 | `docs/data.json`, `scene.json`, `contours.json`, `terrain/`, `fonts/` | map data built by `tools/` | |
 
-Script order in `index.html`: maplibre, icons, route, app (core), then each `-core.js`, then each screen file.
+Script order in `index.html`: maplibre, icons, route, motion, app (core), then each `-core.js`, then each screen file.
+
+Positions (16 Dec): `Ski.state.pos` is the smoothed position; the phone's own reading is `pos.raw` (the day recorder uses it). `Ski.state.lock` is the lift you are riding, if any (`lift`, `on` up or down, `at` 0 to 1, `secsLeft`). The dot glides and the camera follows once a screen frame; nothing else should move the camera while following.
 
 Friends loads `live-link.js` after `friends-core.js`. The `easyway-live-relay` meta tag in `docs/index.html` points at the Worker's `wss://` endpoint ending in `/friends`. The fast channel sends encrypted updates while the map is open, at most once every three seconds. It derives a separate room ID from the family code. The Worker forwards ciphertext between connected peers without storing the updates. The existing ntfy relay continues to carry updates for late joiners and older clients.
 

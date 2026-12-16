@@ -193,11 +193,16 @@ const scenarios = [
       const pts = await t.js(`(function () {
         var best = null, bd = 1e9;
         __ski.data.runs.forEach(function (r) { if (r.name !== 'Family') return; r.pts.forEach(function (p) { var d = Math.hypot(p[0] - ${FAMILY.lat}, p[1] - ${FAMILY.lon}); if (d < bd) { bd = d; best = r; } }); });
-        return best.pts.slice(0, 12).map(function (p) { return { lat: p[0], lon: p[1], speed: 6 }; });
+        // one reading a second at a real 6 m/s along the run (the dot is smoothed, so the readings must move like a skier)
+        var sh = SkiMotion.shape(best.pts), out = [];
+        for (var i = 0; i < 20; i++) { var q = SkiMotion.pointAt(sh, Math.min(1, (i * 6) / sh.len)); out.push({ lat: q.lat, lon: q.lon, speed: 6 }); }
+        return out;
       })()`, 'take points along the run Family');
       await t.track(pts);
       const last = pts[pts.length - 1];
-      await t.expect(`__ski.pos.source === 'gps' && Math.abs(__ski.pos.lat - ${last.lat}) < 1e-6 && Math.abs(__ski.pos.lon - ${last.lon}) < 1e-6`, 'the position follows the track to its last point');
+      // the dot is smoothed (js/motion.js), so it ends near the last reading; the reading itself is kept as pos.raw
+      await t.expect(`__ski.pos.source === 'gps' && !!__ski.pos.raw && Math.abs(__ski.pos.raw.lat - ${last.lat}) < 1e-6 && Math.abs(__ski.pos.raw.lon - ${last.lon}) < 1e-6`, 'the phone\'s last reading is the end of the track');
+      await t.expect(`SkiRoute.dist(__ski.pos.lat, __ski.pos.lon, ${last.lat}, ${last.lon}) < 12`, 'the smoothed dot follows the track to within 12 m of its end');
       await t.expect(STATUS_SAYS('Family'), 'the status bar still says Family at the end of the track');
     }
   },

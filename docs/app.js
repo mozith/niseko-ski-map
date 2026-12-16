@@ -570,7 +570,11 @@
   var meEl = el('me', '<div class="cone"></div><div class="dot"></div>');
   var me = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map' });
   var meOn = false;
-  var accuracyFix = null, cameraFix = null, lastTurn = 0, markerHeading = null;
+  var accuracyFix = null, cameraFix = null, markerHeading = null;
+  /* Steadier dot and compass (js/motion.js, 16 Dec): every GPS reading is smoothed, the dot sits on the cable while
+     you ride a lift, the run name holds through a wobble, and the dot, arrow and map move every screen frame. */
+  var MO = window.SkiMotion, smoother = new MO.Smoother(), runHold = new MO.RunHold(), headingF = new MO.Heading(), liftLock = null;
+  var shown = null, tween = null, anim = 0, userTouch = false, camBusyUntil = 0, hasHeadingCls = null, lastCalTip = 0, lookAgain = 0;
   var pins = {};
   function pin(kind, lat, lon) {
     if (pins[kind]) { pins[kind].remove(); pins[kind] = null; }
@@ -595,14 +599,18 @@
     b.classList.toggle('on', !!mode);
     b.classList.toggle('compass', mode === 'compass');
   }
+  function dotAt() { return S.lock ? { lat: S.lock.lat, lon: S.lock.lon } : S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null; }
   function centerOnMe(zoomIn) {
-    if (!S.pos) return;
-    var cam = { center: [S.pos.lon, S.pos.lat], duration: 600, offset: visibleOffset() };
+    var d = dotAt();
+    if (!d) return;
+    var cam = { center: [d.lon, d.lat], duration: 600, offset: visibleOffset() };
     if (zoomIn && map.getZoom() < 14.8) cam.zoom = 15.3;
-    if (S.follow === 'compass' && S.heading !== null) { cam.bearing = S.heading; lastTurn = Date.now(); }
-    else if (S.tilt) cam.bearing = summitBearing(S.pos.lat, S.pos.lon);
+    if (S.follow === 'compass' && headingF.shown !== null) cam.bearing = headingF.shown;
+    else if (S.tilt) cam.bearing = summitBearing(d.lat, d.lon);
     cameraFix = S.pos;
+    camBusyUntil = performance.now() + 650;
     map.easeTo(cam);
+    kick();
   }
 
   /* The map's centre point sits behind the bottom panel on a phone. Shift the camera so "you" land in the
@@ -619,21 +627,53 @@
     return !fix || R.dist(fix.lat, fix.lon, pos.lat, pos.lon) >= 3;
   }
 
+  /* Which lift the route says to ride down right now, if any: riding down over a run looks like skiing it. */
+  function routeDownLift() {
+    if (!S.route) return undefined;
+    var st = S.route.plan.steps;
+    for (var k = S.route.step; k < Math.min(st.length, S.route.step + 2); k++) {
+      if (st[k].kind === 'down') return st[k].lift;
+      if (st[k].kind === 'run' || st[k].kind === 'up') break;
+    }
+    return undefined;
+  }
   function setPos(p) {
     var first = !S.pos;
     if (p.alt === undefined) p.alt = null;
+    S.lock = null; S.locFor = null;
+    if (p.source === 'gps') {
+      // what the phone said is kept in p.raw (the day recorder uses it); the dot uses the smoothed position
+      var sm = smoother.push({ lat: p.lat, lon: p.lon, acc: p.acc, t: p.t, speed: p.speed, course: p.course });
+      p.raw = { lat: p.lat, lon: p.lon, acc: p.acc, t: p.t, speed: p.speed, alt: p.alt };
+      p.lat = sm.lat; p.lon = sm.lon; p.sAcc = sm.acc;
+      if (p.moveHeading == null && sm.course != null && sm.speed > 1.5) p.moveHeading = sm.course;
+      if (S.net) {
+        if (!liftLock) liftLock = new MO.LiftLock(S.data.lifts);
+        var loc0 = R.locate(S.net, p.lat, p.lon);
+        S.lock = liftLock.update({ lat: p.lat, lon: p.lon, acc: p.acc, t: p.t, fresh: sm.fresh }, loc0, { onRunNear: !!(loc0.run && loc0.runDist < 20), downLift: routeDownLift() });
+        S.locFor = p; S.locAt = loc0;
+      }
+      // a reading far from where we expected is held back as a likely glitch; if the phone then goes quiet
+      // (standing still after a real jump), look at the same reading again shortly, so the dot does move there
+      clearTimeout(lookAgain);
+      if (sm.outlier) {
+        var again = Object.assign({}, p.raw);
+        lookAgain = setTimeout(function () { if (S.pos && S.pos.raw && S.pos.raw.t === again.t) setPos(Object.assign({}, again, { source: 'gps', t: Date.now(), course: null, moveHeading: null })); }, 2500);
+      }
+    } else { smoother.reset(); runHold.reset(); if (liftLock) liftLock.reset(); }
+    S.liftTrack = S.lock ? { id: S.lock.lift.id, on: S.lock.on, at: S.lock.at } : null;
     S.pos = p;
     if (S.ready) {
-      me.setLngLat([p.lon, p.lat]);
-      if (!meOn) { me.addTo(map); meOn = true; }
+      var d = dotAt();
+      moveDot(d, first);
       var radius = Math.max(6, Math.min(p.acc || 10, 400));
-      if (first || movedFrom(accuracyFix, p) || Math.abs(radius - accuracyFix.radius) >= 3) {
-        accuracyFix = { lat: p.lat, lon: p.lon, radius: radius };
-        map.getSource('acc').setData({ type: 'FeatureCollection', features: [ring(p.lat, p.lon, radius)] });
+      if (first || movedFrom(accuracyFix, d) || Math.abs(radius - accuracyFix.radius) >= 3) {
+        accuracyFix = { lat: d.lat, lon: d.lon, radius: radius };
+        map.getSource('acc').setData({ type: 'FeatureCollection', features: [ring(d.lat, d.lon, radius)] });
       }
       meEl.classList.toggle('pretend', p.source === 'pretend');
+      meEl.classList.toggle('riding', !!S.lock);
       if (S.follow && first) centerOnMe(true);
-      drawHeading(!first);
     }
     updateStatus();
     updateRouteProgress();
@@ -641,22 +681,45 @@
     emit('pos', p);
   }
 
-  function drawHeading(followFix) {
-    var h = S.heading;
+  /* The dot glides to each new reading instead of jumping (a reading comes about once a second). */
+  function moveDot(d, instant) {
+    if (!shown || !meOn || instant || R.dist(shown.lat, shown.lon, d.lat, d.lon) > 150) {
+      shown = { lat: d.lat, lon: d.lon }; tween = null; me.setLngLat([d.lon, d.lat]);
+    } else tween = { a: { lat: shown.lat, lon: shown.lon }, b: { lat: d.lat, lon: d.lon }, t0: performance.now(), dur: 850 };
+    if (!meOn) { me.addTo(map); meOn = true; }      // a marker needs its place before it goes on the map
+    kick();
+  }
+  function kick() { if (!anim) anim = requestAnimationFrame(frame); }
+  /* One screen frame: glide the dot, turn the arrow, and keep the camera on the dot (turning with the phone in
+     compass mode). Stops asking for frames once everything has caught up, so a still phone costs nothing. */
+  function frame(now) {
+    anim = 0;
+    if (!S.ready) return;
+    var more = false;
+    if (tween) {
+      var u = Math.min(1, (now - tween.t0) / tween.dur), e = u * (2 - u);
+      shown = { lat: tween.a.lat + (tween.b.lat - tween.a.lat) * e, lon: tween.a.lon + (tween.b.lon - tween.a.lon) * e };
+      me.setLngLat([shown.lon, shown.lat]);
+      if (u >= 1) tween = null; else more = true;
+    }
+    var hs = headingF.step(now), h = hs.h;
+    if (!hs.settled) more = true;
     if (h === null && S.pos && S.pos.moveHeading != null) h = S.pos.moveHeading;
     var has = h !== null && h !== undefined;
-    meEl.classList.toggle('has-heading', has);
-    if (!meOn) return;
-    if (has && h !== markerHeading) { me.setRotation(h); markerHeading = h; }
-    if (!S.follow || !S.pos) return;
-    var now = Date.now(), compass = S.follow === 'compass' && has;
-    var turning = compass && now - lastTurn > 220 && Math.abs(((h - map.getBearing() + 540) % 360) - 180) > 3;
-    if (turning || (followFix && movedFrom(cameraFix, S.pos))) {
-      var cam = { center: [S.pos.lon, S.pos.lat], duration: turning ? 220 : 350, offset: visibleOffset() };
-      if (compass) { cam.bearing = h; lastTurn = now; }
-      cameraFix = S.pos;
-      map.easeTo(cam);
+    if (has !== hasHeadingCls) { meEl.classList.toggle('has-heading', has); hasHeadingCls = has; }
+    if (has && meOn && (markerHeading === null || Math.abs(MO.angDiff(markerHeading, h)) > 0.3)) { me.setRotation(h); markerHeading = h; }
+    if (S.follow && shown && !userTouch && now > camBusyUntil) {
+      var off = visibleOffset(), pt = map.project([shown.lon, shown.lat]), cv = map.getCanvas();
+      var wantX = cv.clientWidth / 2 + off[0], wantY = cv.clientHeight / 2 + off[1];
+      var turn = S.follow === 'compass' && has && Math.abs(MO.angDiff(map.getBearing(), h)) > 0.4;
+      if (turn || Math.abs(pt.x - wantX) > 0.5 || Math.abs(pt.y - wantY) > 0.5) {
+        var cam = { center: [shown.lon, shown.lat], offset: off, duration: 0 };
+        if (S.follow === 'compass' && has) cam.bearing = h;
+        map.easeTo(cam);
+        cameraFix = S.pos;
+      }
     }
+    if (more) kick();
   }
 
   function onFix(g) {
@@ -666,7 +729,8 @@
     if (S.view === 'lochelp') { back(); toast(tr('Found you.')); }
     setPos({
       lat: c.latitude, lon: c.longitude, acc: c.accuracy, source: 'gps', t: g.timestamp || Date.now(), alt: (c.altitude == null || isNaN(c.altitude)) ? null : c.altitude,
-      speed: c.speed, moveHeading: (c.speed > 1.5 && c.heading != null && !isNaN(c.heading)) ? c.heading : null
+      speed: (c.speed == null || isNaN(c.speed)) ? null : c.speed, course: (c.heading == null || isNaN(c.heading)) ? null : c.heading,
+      moveHeading: (c.speed > 1.5 && c.heading != null && !isNaN(c.heading)) ? c.heading : null
     });
   }
   function onFixError(e) {
@@ -712,7 +776,6 @@
       '<button class="big ghost" data-act="practice-on" type="button">' + tr('Practice: I’ll tap the map') + '</button></div>', 'lochelp');
   }
 
-  var lastOri = 0;
   function onOrientation(e) {
     var h = null;
     if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) h = e.webkitCompassHeading;
@@ -720,10 +783,16 @@
     if (h === null) return;
     var turn = (window.screen && screen.orientation && screen.orientation.angle) || window.orientation || 0;
     h = (h + turn + 360) % 360;
-    if (S.heading === null) S.heading = h;
-    else { var diff = ((h - S.heading + 540) % 360) - 180; S.heading = (S.heading + diff * 0.25 + 360) % 360; }
-    var now = Date.now();
-    if (now - lastOri > 90) { lastOri = now; drawHeading(); }
+    var acc = typeof e.webkitCompassAccuracy === 'number' ? e.webkitCompassAccuracy : null;
+    headingF.push(h, performance.now(), acc);
+    S.heading = headingF.raw;
+    S.compassAcc = acc;
+    // the iPhone says how sure its compass is (in degrees; below zero means it needs calibrating)
+    if (acc !== null && (acc < 0 || acc > 25) && Date.now() - lastCalTip > 600000) {
+      lastCalTip = Date.now();
+      toast(tr('The compass is unsure. Wave the phone in a figure of 8 to fix it.'), 5000);
+    }
+    kick();
   }
   /* Must run straight from a tap: iPhones only hand out the compass after a touch. */
   function startCompass() {
@@ -736,7 +805,7 @@
       window.addEventListener('deviceorientation', onOrientation, true);
     }
     if (typeof D.requestPermission === 'function') {
-      D.requestPermission().then(function (r) { if (r === 'granted') listen(); }).catch(function () { /* asked outside a tap */ });
+      D.requestPermission().then(function (r) { S.compassNo = r !== 'granted'; if (r === 'granted') listen(); }).catch(function () { /* asked outside a tap */ });
     } else listen();
   }
 
@@ -778,22 +847,10 @@
   });
 
   /* ------------------------------------------------------------------ status bar */
-  function detectLift(loc) {
-    var p = S.pos;
-    if (p.source !== 'gps' || !loc.lift || loc.liftDist > 30) { S.liftTrack = null; return null; }
-    var tr = S.liftTrack;
-    if (!tr || tr.id !== loc.lift.id) { S.liftTrack = { id: loc.lift.id, at: loc.liftAt, t: p.t, on: false }; return null; }
-    var moved = (loc.liftAt - tr.at) * loc.lift.len;
-    if (moved > 25) { tr.on = 'up'; tr.at = loc.liftAt; tr.t = p.t; }
-    else if (moved < -25) { tr.on = loc.lift.down && (!loc.run || loc.runDist > 20) ? 'down' : false; tr.at = loc.liftAt; tr.t = p.t; }
-    else if (p.t - tr.t > 45000) { tr.on = false; tr.at = loc.liftAt; tr.t = p.t; }
-    return tr.on ? loc.lift : null;
-  }
-
   var statusMarkup = '';
-  function paintStatus(bar, cls, main, sub) {
+  function paintStatus(bar, cls, main, sub, extra) {
     if (bar.className !== cls) bar.className = cls;
-    var html = main + '<small>' + sub + '</small>';
+    var html = main + '<small>' + sub + '</small>' + (extra || '');
     if (html !== statusMarkup) { bar.innerHTML = html; statusMarkup = html; }
   }
 
@@ -808,14 +865,20 @@
       else paintStatus(bar, 'pill', tr('Map only'), tr('Tap the round target button to show where you are'));
       return;
     }
-    var loc = R.locate(S.net, p.lat, p.lon), lift = detectLift(loc), cls = 'pill', main, sub = '';
+    var loc = S.locFor === p ? S.locAt : R.locate(S.net, p.lat, p.lon);
+    if (p.source === 'gps') loc = Object.assign({}, loc, { run: runHold.update({ lat: p.lat, lon: p.lon, acc: p.acc }, loc) });
+    var lk = S.lock, lift = lk ? lk.lift : null, cls = 'pill', main, sub = '', extra = '';
     S.loc = loc;
     var weak = p.source === 'gps' && p.acc > 45 ? ' · ' + tr('GPS weak (±{n} m)', { n: Math.round(p.acc) }) : '';
     var tag = p.source === 'pretend' ? tr('Practice') + ' · ' : '';
     if (lift) {
-      var warnTop = S.liftTrack.on === 'up' ? topWarning(S.data.lifts.indexOf(lift)) : '';
+      var warnTop = lk.on === 'up' ? topWarning(S.data.lifts.indexOf(lift)) : '';
+      var done = Math.round((lk.on === 'up' ? lk.at : 1 - lk.at) * 100), mins = Math.max(1, Math.round(lk.secsLeft / 60));
       cls += warnTop ? ' d1 alarm' : ' lift'; main = tr('On {name}', { name: esc(lift.name) });
-      sub = (S.liftTrack.on === 'down' ? tr('Riding down') : warnTop ? warnTop.toUpperCase() : tr('Riding up to {ele} m', { ele: lift.topEle })) + weak;
+      sub = (warnTop ? warnTop.toUpperCase() : lk.arrived ? tr(lk.on === 'up' ? 'At the top' : 'At the bottom')
+        : lk.on === 'down' ? tr('Riding down · {pct}% of the way · about {n} min to the bottom', { pct: done, n: mins })
+        : tr('{pct}% of the way up · about {n} min to the top ({ele} m)', { pct: done, n: mins, ele: lift.topEle })) + weak;
+      extra = '<i class="ride-bar" aria-hidden="true"><b style="width:' + done + '%"></b></i>';
     } else if (loc.run) {
       var r = loc.run, above = r.diff > S.level;
       cls += ' d' + r.diff + (above ? ' alarm' : '');
@@ -828,7 +891,7 @@
       main = tr('Away from the runs');
       sub = tag + (loc.nearRun && loc.runDist < 20000 ? tr('Nearest run is {dist} away', { dist: metres(loc.runDist) }) : tr('Outside the Niseko map')) + weak;
     }
-    paintStatus(bar, cls, main, sub);
+    paintStatus(bar, cls, main, sub, extra);
   }
 
   /* ------------------------------------------------------------------ way-finding */
@@ -1360,7 +1423,8 @@
       });
       return out;
     },
-    test: { pos: function (p) { setPos(Object.assign({ acc: 5, source: 'gps', t: Date.now(), alt: null, speed: null }, p)); } }
+    test: { pos: function (p) { setPos(Object.assign({ acc: 5, source: 'gps', t: Date.now(), alt: null, speed: null }, p)); },
+      dot: function () { return shown ? { lat: shown.lat, lon: shown.lon, heading: markerHeading, moving: !!tween } : null; } }
   };
   Object.defineProperty(Ski, 'pos', { get: function () { return S.pos; } });
   setInterval(function () { if (document.visibilityState !== 'hidden') emit('tick', Date.now()); }, 1000);
@@ -1720,7 +1784,11 @@
     if (S.pos && S.pos.source === 'pretend' && S.practice) { setFollow('fixed'); centerOnMe(true); return; }
     if (!S.pos) { startGPS(true); setFollow('fixed'); toast(tr('Finding you…')); return; }
     if (S.follow === 'fixed' && S.heading !== null) { setFollow('compass'); toast(tr('The map now turns with you.')); }
-    else setFollow('fixed');
+    else {
+      if (S.follow === 'fixed') toast(tr(S.compassNo ? 'The phone said no to the compass. Close Easy Way fully, open it again and choose Allow.'
+        : 'No compass reading yet. If the phone asks about motion and orientation, choose Allow, then tap again.'), 6000);
+      setFollow('fixed');
+    }
     centerOnMe(true);
   }
 
@@ -1866,6 +1934,9 @@
   });
 
   map.on('dragstart', function () { setFollow(false); });
+  map.on('touchstart', function () { userTouch = true; });
+  map.on('touchend', function () { userTouch = false; kick(); });
+  map.on('touchcancel', function () { userTouch = false; });
   map.on('rotatestart', function (e) { if (e.originalEvent && S.follow === 'compass') setFollow('fixed'); });
   map.on('click', function (e) {
     if (!S.net) return;

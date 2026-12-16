@@ -157,7 +157,8 @@
   /* ------------------------------------------------------------ positions in */
   function take(p) {
     if (!rec || !live()) return;
-    var n = rec.add({ t: p.t, lat: p.lat, lon: p.lon, acc: p.acc, alt: p.alt, speed: p.speed });
+    var q = p.raw || p;       // the phone's own reading: the recorder does its own cleaning up
+    var n = rec.add({ t: q.t, lat: q.lat, lon: q.lon, acc: q.acc, alt: q.alt, speed: q.speed });
     if (n) { lastSample = Date.now(); scheduleDraw(); }
   }
 

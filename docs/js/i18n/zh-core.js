@@ -420,5 +420,13 @@ SkiI18n.add('zh', {
   "I'm on": '我滑的是',
   'Start and show where I am': '开始，并显示我在哪里',
   'Just look at the map': '只看地图',
-  'Your location stays on this phone unless you switch on family sharing. This is not the official map: it can be wrong, and lifts or runs may be closed. Always follow the signs and ski patrol.': '除非你打开家庭共享，你的位置只留在这部手机上。这不是官方地图：内容可能有错，缆车或雪道也可能关闭。请始终以现场指示牌和滑雪巡逻队为准。'
+  'Your location stays on this phone unless you switch on family sharing. This is not the official map: it can be wrong, and lifts or runs may be closed. Always follow the signs and ski patrol.': '除非你打开家庭共享，你的位置只留在这部手机上。这不是官方地图：内容可能有错，缆车或雪道也可能关闭。请始终以现场指示牌和滑雪巡逻队为准。',
+  /* ---- steadier location and compass (16 Dec) */
+  '{pct}% of the way up · about {n} min to the top ({ele} m)': '已上行 {pct}% · 约 {n} 分钟到顶站（海拔 {ele} 米）',
+  'Riding down · {pct}% of the way · about {n} min to the bottom': '正在乘缆车下山 · 已行 {pct}% · 约 {n} 分钟到底站',
+  'At the top': '已到顶站',
+  'At the bottom': '已到底站',
+  'The compass is unsure. Wave the phone in a figure of 8 to fix it.': '指南针不准。把手机在空中画几个 8 字来校准。',
+  'The phone said no to the compass. Close Easy Way fully, open it again and choose Allow.': '手机没有允许使用指南针。请完全关闭 Easy Way，重新打开后选择“允许”。',
+  'No compass reading yet. If the phone asks about motion and orientation, choose Allow, then tap again.': '还没有指南针读数。如果手机询问“运动与方向”权限，请选择“允许”，然后再点一次。',
 });
