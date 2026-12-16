@@ -361,6 +361,15 @@ function turnTime(from, to, o) {
   check('standing still with a jittery compass (2 degrees), the arrow wobbles under 1 degree', sd < 1, f1(sd) + ' degrees');
 }
 {
+  const h = new M.Heading(); let t = 0;
+  for (; t < 1000; t += 16) { h.push(90, t); h.step(t); }
+  t += 800;                                                   // the phone sat still: no frames for 0.8 s
+  let jump = 0, prev = h.step(t).h;
+  for (let k = 0; k < 40; k++, t += 16) { h.push(180, t); const s = h.step(t); jump = Math.max(jump, Math.abs(M.angDiff(prev, s.h))); prev = s.h; }
+  check('after the phone sat still, a sudden half turn still glides (never over 45 degrees in one frame)', jump <= 45, f1(jump) + ' degrees at most in one frame');
+  check('...and still gets there', Math.abs(M.angDiff(prev, 180)) < 2);
+}
+{
   const h = new M.Heading(); let worst = 0;
   for (let t = 0; t < 4000; t += 16) { const truth = (t / 1000) * 90 % 360; h.push(truth, t); const s = h.step(t); if (t > 500) worst = Math.max(worst, Math.abs(M.angDiff(s.h, truth))); }
   check('turning steadily on the spot (90 degrees a second), the arrow keeps within 12 degrees', worst <= 12, f1(worst) + ' degrees behind at most');

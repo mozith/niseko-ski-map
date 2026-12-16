@@ -1,10 +1,10 @@
 /* Keeps a copy of the app on the phone so it still opens with weak or no signal.
    App files: fetch the newest when online (and refresh the copy); offline or slow, use the copy.
    Map pictures (satellite, street): keep each one after its first use, so places you have looked at still show. */
-var CACHE = 'easyway-v17';
+var CACHE = 'easyway-v18';
 var TILES = 'easyway-tiles-1';
 var TILE_HOSTS = ['cyberjapandata.gsi.go.jp', 'tile.openstreetmap.org'];
-var V = '?v=17';
+var V = '?v=18';
 var FILES = ['./', 'index.html', 'js/i18n.js' + V, 'js/i18n/zh-core.js' + V, 'js/i18n/zh-features.js' + V, 'js/i18n/zh-record.js' + V, 'style.css' + V, 'css/kit.css' + V, 'app.js' + V, 'route.js' + V, 'js/motion.js' + V,
   'js/icons.js' + V, 'js/conditions-core.js' + V, 'js/record-core.js' + V, 'js/friends-core.js' + V, 'js/live-link.js' + V,
   'js/conditions-ui.js' + V, 'js/logbook.js' + V, 'js/record-ui.js' + V, 'js/friends-ui.js' + V, 'css/conditions.css' + V, 'css/friends.css' + V, 'css/record.css' + V, 'css/logbook.css' + V,

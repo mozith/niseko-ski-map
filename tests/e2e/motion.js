@@ -168,17 +168,18 @@ module.exports = [
       await t.waitFor(`__ski.follow === 'compass'`, 'the map to switch to turning with the phone', 3000);
       await t.wait(800);
       const mapTurn = await t.js(`new Promise(function (done) {
-        var t0 = performance.now(), hit = null, steps = 0, last = __map.getBearing();
-        var iv = setInterval(function () {
+        // looked at once a screen frame, like an eye would
+        var t0 = performance.now(), hit = null, steps = 0, jump = 0, last = __map.getBearing();
+        (function look() {
           var now = performance.now(); __fake.fire(180);
-          var b = __map.getBearing(); if (Math.abs(SkiMotion.angDiff(b, last)) > 0.01) steps++; last = b;
+          var b = __map.getBearing(), d = Math.abs(SkiMotion.angDiff(b, last)); if (d > 0.01) steps++; if (d > jump) jump = d; last = b;
           if (hit === null && Math.abs(SkiMotion.angDiff(b, 180)) <= 5) hit = now - t0;
-          if (now - t0 > 1500) { clearInterval(iv); done({ hit: hit, steps: steps }); }
-        }, 16);
+          if (now - t0 > 1500) done({ hit: hit, steps: steps, jump: jump }); else requestAnimationFrame(look);
+        })();
       })`, 'turn the phone to face south in compass mode');
-      t.log(`      the map was within 5 degrees after ${mapTurn.hit === null ? 'never' : Math.round(mapTurn.hit) + ' ms'}, turning in ${mapTurn.steps} small steps`);
+      t.log(`      the map was within 5 degrees after ${mapTurn.hit === null ? 'never' : Math.round(mapTurn.hit) + ' ms'}, turning in ${mapTurn.steps} steps, the biggest ${Math.round(mapTurn.jump)} degrees`);
       await t.expect(`${mapTurn.hit} !== null && ${mapTurn.hit} <= 450`, `in compass mode the map follows a half turn within 0.45 s (${mapTurn.hit === null ? 'never' : Math.round(mapTurn.hit) + ' ms'})`);
-      await t.expect(`${mapTurn.steps} >= 8`, `the map turns smoothly, frame by frame, not in a few jumps (${mapTurn.steps} steps)`);
+      await t.expect(`${mapTurn.steps} >= 3 && ${mapTurn.jump} <= 45`, `the map glides round, frame by frame, never jumping more than 45 degrees at once (${mapTurn.steps} steps, biggest ${Math.round(mapTurn.jump)} degrees)`);
       await t.expect(`Math.abs(SkiMotion.angDiff(Ski.test.dot().heading, 180)) <= 3`, 'the arrow points the way the phone faces');
       // an unsure compass gets a tip
       await t.js(`__fake.fire(180, -1); true`, 'the iPhone says its compass needs calibrating');

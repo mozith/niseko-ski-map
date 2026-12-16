@@ -254,7 +254,9 @@
   /* Call once a screen frame. Returns { h, settled }. */
   Heading.prototype.step = function (now) {
     if (this.raw === null) return { h: null, settled: true };
-    var dt = Math.max(0, Math.min(100, now - this.t));
+    // at most about one frame's worth: after a pause (the screen loop sleeps while nothing moves) the first frame
+    // of a turn must still glide, not jump most of the way at once
+    var dt = Math.max(0, Math.min(20, now - this.t));
     this.t = now;
     var d = angDiff(this.shown, this.raw), ad = Math.abs(d);
     if (ad < 0.25) { this.shown = this.raw; return { h: this.shown, settled: true }; }
