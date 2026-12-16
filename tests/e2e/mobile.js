@@ -64,15 +64,16 @@ module.exports = [
         const body = await t.js(`(function () { var b = document.querySelector('#sheet-body').getBoundingClientRect(); return { x: b.left + b.width / 2, top: b.top, bottom: b.bottom }; })()`);
         await drag(t, { x: body.x, y: body.bottom - 20 }, { x: body.x, y: body.top + 20 });
         await t.waitFor(`document.querySelector('#sheet-body').scrollTop > 30`, panel + ' is scrolled before resizing', 3000);
-        const before = await t.js(`(function () { var c = __map.getCenter(); return { height: document.querySelector('#sheet').getBoundingClientRect().height, scroll: document.querySelector('#sheet-body').scrollTop, tab: __ski.tab, view: __ski.view, lon: c.lng, lat: c.lat }; })()`);
+        // the panel now slides behind the tab bar instead of changing its height, so measure the part you can see
+        const before = await t.js(`(function () { var c = __map.getCenter(); return { height: (document.querySelector('#tabs').getBoundingClientRect().top - document.querySelector('#sheet').getBoundingClientRect().top), scroll: document.querySelector('#sheet-body').scrollTop, tab: __ski.tab, view: __ski.view, lon: c.lng, lat: c.lat }; })()`);
         for (const down of [true, false]) {
           await t.expect(hittable('#sheet-grab'), 'the handle is reachable with ' + panel + ' content scrolled');
           const grab = await t.js(`(function () { var b = document.querySelector('#sheet-grab').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
           await drag(t, grab, { x: grab.x, y: grab.y + (down ? 75 : -100) });
           await t.waitFor(`document.querySelector('#sheet').classList.contains('is-small') === ${down} && document.querySelector('#sheet-grab').getAttribute('aria-expanded') === '${!down}'`, 'handle drag ' + (down ? 'collapses ' : 'expands ') + panel, 3000);
-          await t.expect(down
-            ? `document.querySelector('#sheet').getBoundingClientRect().height < ${before.height - 30}`
-            : `Math.abs(document.querySelector('#sheet').getBoundingClientRect().height - ${before.height}) < 2`, 'the sheet visibly ' + (down ? 'shrinks' : 'returns to its expanded height'));
+          await t.waitFor(down
+            ? `(document.querySelector('#tabs').getBoundingClientRect().top - document.querySelector('#sheet').getBoundingClientRect().top) < ${before.height - 30}`
+            : `Math.abs((document.querySelector('#tabs').getBoundingClientRect().top - document.querySelector('#sheet').getBoundingClientRect().top) - ${before.height}) < 2`, 'the sheet visibly ' + (down ? 'shrinks' : 'returns to its expanded height'), 2000);
           await t.expect(`__ski.tab === ${JSON.stringify(before.tab)} && __ski.view === ${JSON.stringify(before.view)} && Math.abs(document.querySelector('#sheet-body').scrollTop - ${before.scroll}) < 2`, 'resizing keeps the active panel and its scroll position');
           await t.expect(`Math.abs(__map.getCenter().lng - ${before.lon}) < 0.00001 && Math.abs(__map.getCenter().lat - ${before.lat}) < 0.00001`, 'dragging the handle does not pan the map');
           await t.expect(hittable('#tabs [data-tab="map"]'), 'bottom navigation stays reachable after resizing');

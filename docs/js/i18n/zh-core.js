@@ -493,4 +493,5 @@ SkiI18n.add('zh', {
   'Bottom of the lift': '缆车底站',
   'Top station': '缆车顶站',
   'The top of the run': '雪道起点',
+  'Easy Way has updated. The new version opens next time.': 'Easy Way 已更新，下次打开时使用新版本。',
 });

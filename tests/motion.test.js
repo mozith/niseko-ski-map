@@ -375,5 +375,38 @@ function turnTime(from, to, o) {
   check('turning steadily on the spot (90 degrees a second), the arrow keeps within 12 degrees', worst <= 12, f1(worst) + ' degrees behind at most');
 }
 
+/* 16 Dec evening (Charlie: "laggy"): with the compass on, v18 redrew the map every screen frame, because the arrow
+   chased every shake of the hand. Phone makers ignore turns under a few degrees (Apple's headingFilter). */
+function stillRun(make, ms) {
+  const h = new M.Heading(); let changed = 0, frames = 0, prev = null, wanted = 0;
+  for (let t = 0; t < ms; t += 16) {
+    if (h.push(make(t), t)) wanted++;
+    const s = h.step(t);
+    if (t > 1000) { frames++; if (prev !== null && Math.abs(M.angDiff(prev, s.h)) > 0.05) changed++; }
+    prev = s.h;
+  }
+  return { changed, frames, wanted, share: changed / frames };
+}
+{
+  const r = rng(11);
+  const a = stillRun(() => 120 + r.gauss() * 2, 20000);
+  check('standing still with a shaky compass (2 degrees): the arrow and map move in under 2% of screen frames', a.share < 0.02, `${a.changed} of ${a.frames} frames (${(a.share * 100).toFixed(1)}%)`);
+  const r2 = rng(12);
+  const b = stillRun((t) => 120 + 1.2 * Math.sin(t / 1700) + 0.8 * Math.sin(t / 530) + r2.gauss() * 1.5, 20000);
+  check('standing still while the hand drifts a couple of degrees: under 3% of frames', b.share < 0.03, `${b.changed} of ${b.frames} frames (${(b.share * 100).toFixed(1)}%)`);
+}
+{
+  const small = (deg) => {
+    const h = new M.Heading(), r = rng(13); let t = 0, s;
+    for (; t < 1500; t += 16) { h.push(200 + r.gauss(), t); h.step(t); }
+    const t0 = t;
+    for (; t < t0 + 400; t += 16) { h.push(200 + deg * (t - t0) / 400 + r.gauss(), t); h.step(t); }
+    for (; t < t0 + 1400; t += 16) { h.push(200 + deg + r.gauss(), t); s = h.step(t); }
+    return Math.abs(M.angDiff(s.h, 200 + deg));
+  };
+  check('a real small turn (8 degrees) is followed: within 2.5 degrees a second after it ends', small(8) <= 2.5, small(8).toFixed(1) + ' degrees off');
+  check('a small wobble (3 degrees) is ignored: the arrow stays put, never more than 5 degrees off', small(3) <= 5, small(3).toFixed(1) + ' degrees off');
+}
+
 console.log(failed ? `\n${failed} of ${passed + failed} checks FAILED` : `\nAll ${passed} checks passed`);
 process.exit(failed ? 1 : 0);

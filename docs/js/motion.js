@@ -9,8 +9,8 @@
                  knows how far up you are and how long is left. Sideways wobble no longer takes you off it.
    3. RunHold    keeps the run name steady through a wobble: it only changes when another run is clearly
                  closer for two readings in a row, or the old one is well behind you.
-   4. Heading    turns the compass arrow every screen frame: quick on a real turn, calm when you stand still,
-                 always the short way round.
+   4. Heading    turns the compass arrow: quick on a real turn, still while you stand (a 5 degree dead band,
+                 as phone makers advise), always the short way round.
 
    No map drawing here, so the same file runs in the phone and in the tests (tests/motion.test.js). */
 (function (root, factory) {
@@ -241,26 +241,58 @@
   };
 
   /* ================================================================ 4. compass heading */
-  function Heading() { this.raw = null; this.shown = null; this.t = 0; this.rawT = 0; this.acc = null; }
-  /* h: degrees from north (0 to 360) as the phone reports it; t: ms; acc: the iPhone's own compass accuracy (degrees) */
+  /* Phone makers' advice (Apple's headingFilter, 16 Dec research): report a turn only when it is bigger than a few
+     degrees, not every shake of the hand. So the arrow and the map hold still while you stand, start moving once
+     the phone has really turned more than BAND degrees, follow the turn, and stop again when it settles. A still
+     arrow means the map does not have to be drawn again, which is what kept the phone busy (and laggy) in v18. */
+  var FAST_TAU = 30;      // ms: the quick average of the last few readings, which a turn follows
+  var SLOW_TAU = 250;     // ms: the calm average, which decides when a turn starts and ends
+  var BAND = 5;           // degrees: a smaller change while standing is ignored (Apple's own example uses 5)
+  var STILL_DEG = 1;      // a turn has ended once the calm average stays within this many degrees...
+  var STILL_MS = 300;     // ...for this long
+  function Heading(o) {
+    o = o || {};
+    this.band = o.band != null ? o.band : BAND;
+    this.raw = null; this.fast = null; this.slow = null; this.target = null; this.shown = null;
+    this.t = 0; this.rawT = 0; this.acc = null; this.moving = false; this.anchor = null; this.anchorT = 0;
+  }
+  /* h: degrees from north (0 to 360) as the phone reports it; t: ms; acc: the iPhone's own compass accuracy (degrees).
+     Returns true when the heading the arrow is heading for has changed (so a screen frame is worth drawing). */
   Heading.prototype.push = function (h, t, acc) {
-    if (h == null || isNaN(h)) return;
+    if (h == null || isNaN(h)) return false;
     h = norm(h);
-    if (this.raw === null) { this.shown = h; this.t = t; }
-    this.raw = h;
-    this.rawT = t;
     if (acc != null && !isNaN(acc)) this.acc = acc;
+    if (this.raw === null) {
+      this.raw = this.fast = this.slow = this.target = this.shown = this.anchor = h;
+      this.t = this.rawT = this.anchorT = t;
+      this.moving = true;          // the first reading is as shaky as any: settle on the calm average once it has one
+      return true;
+    }
+    var dt = Math.max(0, Math.min(250, t - this.rawT));
+    this.raw = h; this.rawT = t;
+    // both averages go round the circle, so 359 to 1 degree is a 2 degree step, not a spin
+    this.fast = norm(this.fast + angDiff(this.fast, h) * (1 - Math.exp(-dt / FAST_TAU)));
+    this.slow = norm(this.slow + angDiff(this.slow, h) * (1 - Math.exp(-dt / SLOW_TAU)));
+    var before = this.target;
+    if (this.moving) {
+      if (Math.abs(angDiff(this.anchor, this.slow)) > STILL_DEG) { this.anchor = this.slow; this.anchorT = t; }
+      if (t - this.anchorT > STILL_MS) { this.moving = false; this.target = this.slow; }   // settled: rest on the calm value
+      else this.target = this.fast;
+    } else if (Math.abs(angDiff(this.target, this.fast)) > this.band && Math.abs(angDiff(this.target, this.slow)) > this.band / 2) {
+      this.moving = true; this.target = this.fast; this.anchor = this.slow; this.anchorT = t;
+    }
+    return this.target !== before;
   };
-  /* Call once a screen frame. Returns { h, settled }. */
+  /* Call once a screen frame. Returns { h, settled }; settled means nothing will change until the next reading. */
   Heading.prototype.step = function (now) {
     if (this.raw === null) return { h: null, settled: true };
     // at most about one frame's worth: after a pause (the screen loop sleeps while nothing moves) the first frame
     // of a turn must still glide, not jump most of the way at once
     var dt = Math.max(0, Math.min(20, now - this.t));
     this.t = now;
-    var d = angDiff(this.shown, this.raw), ad = Math.abs(d);
-    if (ad < 0.25) { this.shown = this.raw; return { h: this.shown, settled: true }; }
-    var tau = ad > 25 ? 35 : ad > 8 ? 60 : 110;
+    var d = angDiff(this.shown, this.target), ad = Math.abs(d);
+    if (ad < 0.25) { this.shown = this.target; return { h: this.shown, settled: true }; }
+    var tau = ad > 25 ? 35 : ad > 8 ? 55 : 90;
     this.shown = norm(this.shown + d * (1 - Math.exp(-dt / tau)));
     return { h: this.shown, settled: false };
   };

@@ -52,6 +52,9 @@ Run `node tests/live-link.test.js` to check movement, ordering, opt-out and the 
 - Full-screen map. A status bar at the top (which run you are on). Round buttons at the sides.
 - A bottom sheet above a tab bar. Tabs: **Map**, **Go**, **Record**, **Friends**, **More**.
 - The sheet shows the current tab's own content, or a panel pushed over it (a run's details, directions, settings). Closing a panel returns to the tab.
+- The sheet rests at two fixed heights (large and small) and moves with a transform, never by changing its height (16 Dec, version 19: it bounced when content changed). Do not size it, animate it or read its height to lay out your content; your content scrolls inside the sheet body. In the small state the body does not scroll, and the hidden part sits behind the tab bar.
+- The status bar (`#status`) is one fixed height (58 px); its lines are cut with "…" rather than wrapped, except an alarm.
+- Keep the map calm: anything that changes the map every screen frame costs battery and makes the phone laggy. The compass (`SkiMotion.Heading`) ignores turns under 5 degrees and the dot holds still through GPS wander under 2.5 m when you stand. Check with `node tools/smooth.js` (redraws a second, panel moves, finger drag, weak-signal opening).
 
 ## The core API (`Ski`), exactly as it exists
 ```js

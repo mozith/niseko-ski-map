@@ -16,6 +16,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
+html { overscroll-behavior: none; }   /* no rubber-band bounce of the whole page (Safari 16 and later) */
 body {
   background: var(--paper); color: var(--ink); overflow: hidden;
   font: 17px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
@@ -229,9 +230,16 @@ ol.steps .m { flex: none; font-weight: 600; font-size: 15px; color: var(--soft);
 .k-tab.is-active { color: #1667e0; }
 .k-tab-icon { position: relative; display: grid; place-items: center; height: 26px; }
 .k-tab-badge { position: absolute; right: -6px; top: -1px; width: 9px; height: 9px; border-radius: 50%; background: #e5343a; border: 2px solid #fff; }
-#sheet { bottom: calc(var(--tabs-h) + var(--safe-b)); padding: 4px 12px 12px; max-height: var(--sheet-expanded, 42vh); }
-#sheet.is-small { max-height: var(--sheet-collapsed, 134px); }
-#sheet.is-dragging { max-height: var(--sheet-expanded, 42vh); }
+/* The panel rests at two fixed heights and moves with a transform (16 Dec evening: it bounced as its content
+   changed, and pulling it lagged). Small = the same panel slid down behind the tab bar. Ease: Apple's sheet curve. */
+#sheet { bottom: calc(var(--tabs-h) + var(--safe-b)); padding: 4px 12px 12px; height: var(--sheet-large, 42vh); max-height: none;
+  transform: translate3d(0, 0, 0); transition: transform .5s cubic-bezier(0.32, 0.72, 0, 1); will-change: transform; }
+#sheet.is-small { transform: translate3d(0, var(--sheet-shift, 0px), 0); }
+#sheet.is-dragging { transition: none; }
+#sheet-body { flex: 0 1 auto; overscroll-behavior: none; }
+#sheet.is-small #sheet-body { overflow-y: hidden; }
+#side, #sideL { transition: bottom .5s cubic-bezier(0.32, 0.72, 0, 1); }
+body.sheet-dragging #side, body.sheet-dragging #sideL { transition: none; }
 /* Keep the grab target outside scrolling content, large enough for a gloved tap. */
 #sheet #sheet-grab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; height: 44px; border: 0; background: none; padding: 0; flex: none; touch-action: none; cursor: ns-resize; }
 #sheet #sheet-grab i { display: block; width: 40px; height: 5px; border-radius: 3px; background: #a6b5c8; margin: 0; }
@@ -285,7 +293,8 @@ body.sheet-open .extra { display: none; }
 .fmark { width: 0; height: 0; }
 @media (min-width: 760px) {
   #tabs { left: 12px; right: auto; bottom: 12px; width: 420px; border: 1px solid #e3e8f0; border-radius: 18px; }
-  #sheet { bottom: calc(var(--tabs-h) + 24px); }
+  #sheet { bottom: calc(var(--tabs-h) + 24px); transform: none !important; transition: none; }
+  #sheet.is-small { height: var(--sheet-small, 126px); }
 }
 #sheet { background: #fff; border-top: 0; box-shadow: 0 -6px 24px rgba(20, 45, 90, .16); border-radius: 22px 22px 0 0; }
 .k-bands { display: grid; gap: 6px; margin: 4px 0 2px; }
@@ -326,3 +335,4 @@ html.is-zh body { font-family: -apple-system, "PingFang SC", "Hiragino Sans GB",
 .plan-x { flex: none; width: 48px; border: 0; border-radius: 13px; background: var(--k-surface, #fff); font-size: 22px; color: var(--k-ink-2, #5b6372); }
 .plan-swap { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--k-surface, #fff); color: var(--k-ink, #12151c); display: grid; place-items: center; }
 .plan-btns { margin: 0 0 6px; }
+#top, #tabs { touch-action: none; }   /* a finger on the bars never pans or zooms the page */

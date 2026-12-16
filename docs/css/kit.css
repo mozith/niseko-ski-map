@@ -180,6 +180,13 @@ button { cursor: pointer; }
   background: var(--k-accent-tint) var(--k-i-locate-blue) center / 22px no-repeat;
 }
 .pill small { display: block; grid-column: 2; margin-top: 1px; font-weight: 500; font-size: 14.5px; letter-spacing: 0; color: var(--k-ink-2); }
+/* one fixed height, so a longer run name or the lift progress bar never pushes the map down (16 Dec evening) */
+.pill { height: 58px; min-height: 0; position: relative; overflow: hidden; }
+.pill .pm { display: block; grid-column: 2; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill.alarm { height: auto; min-height: 58px; }
+.pill.alarm small { white-space: normal; }
+.pill .ride-bar { position: absolute; left: 60px; right: 16px; bottom: 5px; margin: 0; height: 4px; }
 .pill.d0, .pill.d1, .pill.d2, .pill.d3, .pill.lift { background: var(--k-surface); color: var(--k-ink); border-color: transparent; }
 .pill.d0 small, .pill.d1 small, .pill.d2 small, .pill.d3 small, .pill.lift small { color: var(--k-ink-2); }
 /* the level badge: circle = green, square = red, diamond = black */
@@ -231,7 +238,7 @@ button { cursor: pointer; }
 #sheet-idle { gap: 10px; }
 #sheet-body { scrollbar-width: none; }
 #sheet-body::-webkit-scrollbar { display: none; }
-#tabs { background: rgba(255, 255, 255, .96); border-top: 1px solid var(--k-line); }
+#tabs { background: #fff; border-top: 1px solid var(--k-line); }   /* solid: the small panel slides down behind it */
 
 /* ----- buttons ----- */
 .big {

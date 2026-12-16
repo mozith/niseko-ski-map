@@ -20,12 +20,19 @@ const TYPES = {
   '.ico': 'image/x-icon', '.pbf': 'application/x-protobuf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.geojson': 'application/geo+json; charset=utf-8', '.wasm': 'application/wasm'
 };
-function startServer(root) {
+/* opt.delay(req): optional milliseconds to hold each answer (tools/smooth.js uses it to fake a very weak signal) */
+function startServer(root, opt) {
   root = path.resolve(root);
+  opt = opt || {};
   const server = http.createServer((req, res) => {
     const send = (code, type, body) => {
-      res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store, max-age=0', 'Content-Length': Buffer.byteLength(body) });
-      res.end(req.method === 'HEAD' ? undefined : body);
+      const go = () => {
+        if (res.destroyed) return;
+        res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store, max-age=0', 'Content-Length': Buffer.byteLength(body) });
+        res.end(req.method === 'HEAD' ? undefined : body);
+      };
+      const wait = opt.delay ? opt.delay(req) : 0;
+      if (wait > 0) setTimeout(go, wait); else go();
     };
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain; charset=utf-8', 'Method not allowed');
     let rel;

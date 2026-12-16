@@ -240,6 +240,7 @@
     center: [140.693, 42.862], zoom: 13.1, bearing: S.tilt ? 298 : 0, pitch: S.tilt ? 52 : 0,
     minZoom: 10.5, maxZoom: 18.5, maxPitch: 68,
     pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    fadeDuration: 150,
     maxBounds: [[140.40, 42.70], [140.92, 43.02]],
     attributionControl: false,
     // Chinese and Japanese characters on the map come from the phone's own fonts; ask for the simplified Chinese ones
@@ -251,6 +252,10 @@
   map.on('error', function (e) { if (window.console) console.warn('map', e && e.error && e.error.message); });
 
   var EMPTY = { type: 'FeatureCollection', features: [] };
+  /* Charlie, 16 Dec evening: no restaurant names or pictures in Hirafu town (the village below the Ace and King
+     lifts), it was too much to look at. The huts on the mountain stay, and show once you zoom in. Search and
+     "food near me" still list everything. */
+  function inHirafuTown(lat, lon) { return lat > 42.845 && lat < 42.876 && lon > 140.696 && lon < 140.735; }
   function lonlat(pts) { return pts.map(function (p) { return [p[1], p[0]]; }); }
   function zoomW(k, a, b, c, d) {
     return ['interpolate', ['linear'], ['zoom'], 11, ['*', k, a], 13, ['*', k, b], 15, ['*', k, c], 17, ['*', k, d]];
@@ -300,10 +305,11 @@
       }) });
       var mine = {};
       S.data.places.forEach(function (p) { mine[norm(p.name)] = 1; });
-      map.getSource('pois').setData({ type: 'FeatureCollection', features: sc.pois.filter(function (p) { return !(p.k === 'food' && mine[norm(p.n)]); }).map(function (p) {
+      map.getSource('pois').setData({ type: 'FeatureCollection', features: sc.pois.filter(function (p) { return !(p.k === 'food' && (mine[norm(p.n)] || inHirafuTown(p.p[1], p.p[0]))); }).map(function (p) {
         return { type: 'Feature', properties: { kind: p.k, name: clean(p.n) }, geometry: { type: 'Point', coordinates: p.p } };
       }) });
-      map.getSource('towns').setData({ type: 'FeatureCollection', features: sc.towns.map(function (t) {
+      // street-block names ("Niseko-Hirafu-1-jo 3-chome") mean nothing on skis
+      map.getSource('towns').setData({ type: 'FeatureCollection', features: sc.towns.filter(function (t) { return !/-jo\b|chome|条|丁目/i.test(t.n); }).map(function (t) {
         return { type: 'Feature', properties: { name: clean(t.n), big: t.big ? 1 : 0 }, geometry: { type: 'Point', coordinates: t.p } };
       }) });
       map.getSource('peaks').setData({ type: 'FeatureCollection', features: sc.peaks.map(function (t) {
@@ -392,15 +398,16 @@
     map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12, layout: SCENE_OFF,
       paint: { 'fill-extrusion-color': '#e7dfd0', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.96 } });
     var kindColor = ['match', ['get', 'kind'], 'stay', '#6b4fa3', 'food', '#b45309', '#0f766e'];
-    var from15 = ['step', ['zoom'], 0, 14.9, 1];
-    map.addLayer({ id: 'pois-dot', type: 'circle', source: 'pois', minzoom: 13.5,
-      paint: { 'circle-radius': 3.6, 'circle-color': kindColor, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5, 'circle-opacity': from15, 'circle-stroke-opacity': from15 } });
-    map.addLayer({ id: 'towns-small', type: 'symbol', source: 'towns', minzoom: 13.5, filter: ['==', ['get', 'big'], 0],
+    // Layers start at the zoom where they show. A see-through label below that is still placed and collided on every
+    // frame of a turn (Mapbox: rotation re-places labels), which cost time for nothing (16 Dec evening)
+    map.addLayer({ id: 'pois-dot', type: 'circle', source: 'pois', minzoom: 14.9,
+      paint: { 'circle-radius': 3.6, 'circle-color': kindColor, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } });
+    map.addLayer({ id: 'towns-small', type: 'symbol', source: 'towns', minzoom: 15.6, filter: ['==', ['get', 'big'], 0],
       layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 10.5, 'text-letter-spacing': 0.05, 'text-max-width': 9 },
-      paint: { 'text-color': '#7a756a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6, 'text-opacity': ['step', ['zoom'], 0, 15.6, 0.9] } });
-    map.addLayer({ id: 'pois-label', type: 'symbol', source: 'pois', minzoom: 13.5,
+      paint: { 'text-color': '#7a756a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6, 'text-opacity': 0.9 } });
+    map.addLayer({ id: 'pois-label', type: 'symbol', source: 'pois', minzoom: 15.2,
       layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11.5, 'text-anchor': 'top', 'text-offset': [0, 0.5], 'text-max-width': 8, 'text-optional': true, 'text-padding': 4 },
-      paint: { 'text-color': kindColor, 'text-halo-color': '#ffffff', 'text-halo-width': 2, 'text-opacity': ['step', ['zoom'], 0, 15.2, 1] } });
+      paint: { 'text-color': kindColor, 'text-halo-color': '#ffffff', 'text-halo-width': 2 } });
     map.addLayer({ id: 'runs-label', type: 'symbol', source: 'runs', minzoom: 12, filter: ['!=', ['get', 'name'], ''],
       layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': font, 'symbol-spacing': 240, 'text-max-angle': 45,
         'text-size': ['interpolate', ['linear'], ['zoom'], 12.8, 11.5, 16, 16], 'text-offset': [0, -1.05], 'text-letter-spacing': 0.02, 'text-padding': 3 },
@@ -415,12 +422,12 @@
     map.addLayer({ id: 'peaks', type: 'symbol', source: 'peaks', minzoom: 11,
       layout: { 'icon-image': 'peak', 'icon-size': 0.9, 'icon-allow-overlap': true, 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 12.5, 'text-anchor': 'top', 'text-offset': [0, 0.7], 'text-optional': true },
       paint: { 'text-color': '#1c1b19', 'text-halo-color': '#ffffff', 'text-halo-width': 2.2 } });
-    map.addLayer({ id: 'places-dot', type: 'circle', source: 'places', minzoom: 13.2,
+    map.addLayer({ id: 'places-dot', type: 'circle', source: 'places', minzoom: 14.2,
       paint: { 'circle-radius': 4.2, 'circle-color': ['match', ['get', 'kind'], 'toilets', '#1f6fe0', 'firstaid', '#e5343a', '#b45309'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.8,
-        'circle-opacity': ['step', ['zoom'], 0, 14.2, 1], 'circle-stroke-opacity': ['step', ['zoom'], 0, 14.2, 1] } });
-    map.addLayer({ id: 'places-label', type: 'symbol', source: 'places', minzoom: 13.6,
+        'circle-opacity': 1, 'circle-stroke-opacity': 1 } });
+    map.addLayer({ id: 'places-label', type: 'symbol', source: 'places', minzoom: 15.5,
       layout: { 'text-field': ['get', 'label'], 'text-font': font, 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.55], 'text-max-width': 8, 'text-optional': true },
-      paint: { 'text-color': '#1c1b19', 'text-halo-color': '#fffdf8', 'text-halo-width': 2, 'text-opacity': ['step', ['zoom'], 0, 14.6, 1] } });
+      paint: { 'text-color': '#1c1b19', 'text-halo-color': '#fffdf8', 'text-halo-width': 2 } });
     map.addLayer({ id: 'resorts-label', type: 'symbol', source: 'resorts', maxzoom: 13.2,
       layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 15, 'text-transform': 'uppercase', 'text-letter-spacing': 0.14, 'text-allow-overlap': true },
       paint: { 'text-color': '#1c1b19', 'text-halo-color': '#ffffff', 'text-halo-width': 2.4 } });
@@ -432,7 +439,7 @@
     map.getSource('roads').setData({ type: 'FeatureCollection', features: d.roads.map(function (r) {
       return { type: 'Feature', properties: { major: r.major ? 1 : 0 }, geometry: { type: 'LineString', coordinates: lonlat(r.pts) } };
     }) });
-    map.getSource('places').setData({ type: 'FeatureCollection', features: d.places.filter(function (p) { return p.kind === 'food' || p.kind === 'toilets' || p.kind === 'firstaid'; }).map(function (p) {
+    map.getSource('places').setData({ type: 'FeatureCollection', features: d.places.filter(function (p) { return (p.kind === 'food' && !(inHirafuTown(p.lat, p.lon) && !(p.ele > 345))) || p.kind === 'toilets' || p.kind === 'firstaid'; }).map(function (p) {
       return { type: 'Feature', properties: { kind: p.kind, label: p.kind === 'toilets' ? tr('WC') : p.kind === 'firstaid' ? tr('Ski patrol') : clean(p.name) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
     }) });
     var resorts = {};
@@ -538,7 +545,7 @@
         paint: { 'icon-opacity': ['case', ['==', ['get', 'closed'], 1], 0.5, 1] } }, 'lifts-label');
       map.addLayer({ id: 'places-icon', type: 'symbol', source: 'places', minzoom: 12.6,
         layout: { 'icon-image': ['match', ['get', 'kind'], 'toilets', 'pin-wc', 'firstaid', 'pin-firstaid', 'pin-food'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 16, 0.6], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
-        paint: { 'icon-opacity': ['step', ['zoom'], 0, 13.6, 1] } }, 'places-label');
+        paint: { 'icon-opacity': ['step', ['zoom'], 0, 13.6, ['case', ['==', ['get', 'kind'], 'food'], 0, 1], 14.5, 1] } }, 'places-label');   // food huts from zoom 14.5
       show('places-dot', false);
       map.setLayoutProperty('places-label', 'text-field', ['case', ['==', ['get', 'kind'], 'food'], ['get', 'label'], '']);
       map.setLayoutProperty('places-label', 'text-offset', [0, 0.9]);
@@ -586,9 +593,9 @@
   /* ------------------------------------------------------------------ you */
   function el(cls, html) { var e = document.createElement('div'); e.className = cls; e.innerHTML = html || ''; return e; }
   var meEl = el('me', '<div class="cone"></div><div class="dot"></div>');
-  var me = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map' });
+  var me = new maplibregl.Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'map', subpixelPositioning: true });
   var meOn = false;
-  var accuracyFix = null, cameraFix = null, markerHeading = null;
+  var accuracyFix = null, cameraFix = null, markerHeading = null, dotFix = null, lastSaved = 0, lastSeen = null;
   /* Steadier dot and compass (js/motion.js, 16 Dec): every GPS reading is smoothed, the dot sits on the cable while
      you ride a lift, the run name holds through a wobble, and the dot, arrow and map move every screen frame. */
   var MO = window.SkiMotion, smoother = new MO.Smoother(), runHold = new MO.RunHold(), headingF = new MO.Heading(), liftLock = null;
@@ -619,7 +626,7 @@
   }
   function dotAt() { return S.lock ? { lat: S.lock.lat, lon: S.lock.lon } : S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null; }
   function centerOnMe(zoomIn) {
-    var d = dotAt();
+    var d = (meOn && (tween ? tween.b : shown)) || dotAt();
     if (!d) return;
     var cam = { center: [d.lon, d.lat], duration: 600, offset: visibleOffset() };
     if (zoomIn && map.getZoom() < 14.8) cam.zoom = 15.3;
@@ -635,8 +642,10 @@
      middle of the part of the map that can actually be seen, between the status bar and the panel. */
   function visibleOffset() {
     var h = window.innerHeight, topEl = $('top'), sheetEl = $('sheet');
-    var top = topEl ? topEl.getBoundingClientRect().bottom : 0;
-    var bottom = sheetEl ? sheetEl.getBoundingClientRect().top : h;
+    // fixed numbers, not where things happen to be mid-animation: the status bar is 58 px tall, the panel's top
+    // is where it rests (a pull or a longer status line no longer shifts the map)
+    var top = topEl ? topEl.getBoundingClientRect().top + 58 : 0;
+    var bottom = sheetEl ? sheetRestTop() : h;
     if (!(bottom > top + 40)) return [0, 0];
     return [0, Math.round((top + bottom) / 2 - h / 2)];
   }
@@ -663,7 +672,7 @@
       // what the phone said is kept in p.raw (the day recorder uses it); the dot uses the smoothed position
       var sm = smoother.push({ lat: p.lat, lon: p.lon, acc: p.acc, t: p.t, speed: p.speed, course: p.course });
       p.raw = { lat: p.lat, lon: p.lon, acc: p.acc, t: p.t, speed: p.speed, alt: p.alt };
-      p.lat = sm.lat; p.lon = sm.lon; p.sAcc = sm.acc;
+      p.lat = sm.lat; p.lon = sm.lon; p.sAcc = sm.acc; p.sSpeed = sm.speed;
       if (p.moveHeading == null && sm.course != null && sm.speed > 1.5) p.moveHeading = sm.course;
       if (S.net) {
         if (!liftLock) liftLock = new MO.LiftLock(S.data.lifts);
@@ -681,9 +690,15 @@
     } else { smoother.reset(); runHold.reset(); if (liftLock) liftLock.reset(); }
     S.liftTrack = S.lock ? { id: S.lock.lift.id, on: S.lock.on, at: S.lock.at } : null;
     S.pos = p;
+    if (p.source === 'gps' && Date.now() - lastSaved > 15000) { lastSaved = Date.now(); store.set('last', { lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), t: Date.now() }); }
+    if (lastSeen && p.source === 'gps') { lastSeen.remove(); lastSeen = null; }
     if (S.ready) {
       var d = dotAt();
-      moveDot(d, first);
+      // standing still, the dot holds its place through small GPS wander (under 2.5 m), so the map is not drawn
+      // again every second for nothing; walking, skiing or riding, it moves with every reading
+      var still = !first && dotFix && meOn && p.source === 'gps' && !S.lock && (p.sSpeed || 0) < 0.5 && R.dist(dotFix.lat, dotFix.lon, d.lat, d.lon) < 2.5;
+      if (still) d = dotFix;
+      else { dotFix = d; moveDot(d, first); }
       var radius = Math.max(6, Math.min(p.acc || 10, 400));
       if (first || movedFrom(accuracyFix, d) || Math.abs(radius - accuracyFix.radius) >= 3) {
         accuracyFix = { lat: d.lat, lon: d.lon, radius: radius };
@@ -802,7 +817,7 @@
     var turn = (window.screen && screen.orientation && screen.orientation.angle) || window.orientation || 0;
     h = (h + turn + 360) % 360;
     var acc = typeof e.webkitCompassAccuracy === 'number' ? e.webkitCompassAccuracy : null;
-    headingF.push(h, performance.now(), acc);
+    var changed = headingF.push(h, performance.now(), acc);
     S.heading = headingF.raw;
     S.compassAcc = acc;
     // the iPhone says how sure its compass is (in degrees; below zero means it needs calibrating)
@@ -810,7 +825,8 @@
       lastCalTip = Date.now();
       toast(tr('The compass is unsure. Wave the phone in a figure of 8 to fix it.'), 5000);
     }
-    kick();
+    // a shake of the hand changes nothing on screen, so it costs no drawing (v18 redrew the map 57 times a second)
+    if (changed) kick();
   }
   /* Must run straight from a tap: iPhones only hand out the compass after a touch. */
   function startCompass() {
@@ -868,7 +884,7 @@
   var statusMarkup = '';
   function paintStatus(bar, cls, main, sub, extra) {
     if (bar.className !== cls) bar.className = cls;
-    var html = main + '<small>' + sub + '</small>' + (extra || '');
+    var html = '<span class="pm">' + main + '</span><small>' + sub + '</small>' + (extra || '');
     if (html !== statusMarkup) { bar.innerHTML = html; statusMarkup = html; }
   }
 
@@ -1198,24 +1214,40 @@
     showIdle();
     emit('tab', id);
   }
+  /* The panel (rebuilt 16 Dec evening after "the windows keep bouncing up and down" and "a delay pulling the bar
+     down"; research in projects/ski-map/research/2026-12-16-smooth-phone-map-research.md):
+     - it rests at two fixed heights (Apple's "detents") and never changes size because its content changed;
+     - a pull moves it with a transform that follows the finger, one update per screen frame (Vaul, Nolan Lawson);
+     - past either end it resists; on release a flick or a pull of 28 px decides, with Apple's sheet ease;
+     - Safari's own bars changing the height never re-size it or cancel a pull (WebKit bugs 226689, 266835). */
   var sheetKey = '', sheetSizes = Object.create(null), sheetDrag = null, sheetRender = 0;
-  var sheetLimits = { small: 134, large: 360 }, sheetClickSuppressed = false;
+  var sheetLimits = { small: 126, large: 360 }, sheetClickSuppressed = false, sheetBottom = 0, sheetVW = 0, sheetVH = 0;
+  var sheetMax = 360, sheetHome = 0;     // at most half the phone; what the Map tab's own content needs (measured once)
   var sheetFrame = null, sheetCameraOffset = null;
+  function sheetIsSmall() { return $('sheet').classList.contains('is-small'); }
+  /* where the panel's top edge sits when it is at rest */
+  function sheetRestTop(small) {
+    if (small === undefined) small = sheetIsSmall();
+    return window.innerHeight - sheetBottom - (small ? sheetLimits.small : sheetLimits.large);
+  }
+  function sideAt(top) {
+    var h = (window.innerHeight - top + 10) + 'px';
+    $('side').style.bottom = h;
+    $('sideL').style.bottom = h;
+  }
   function sizeSide() {
     if (sheetFrame !== null) return;
     sheetFrame = requestAnimationFrame(function () {
       sheetFrame = null;
-      var h = (window.innerHeight - $('sheet').getBoundingClientRect().top + 10) + 'px';
-      $('side').style.bottom = h;
-      $('sideL').style.bottom = h;
-      // GPS can redraw the same panel repeatedly. Only a real layout change needs
-      // another camera adjustment, and a drag should settle before moving the map.
-      if (!sheetDrag) {
-        var offset = visibleOffset(), changed = sheetCameraOffset !== offset[1];
-        sheetCameraOffset = offset[1];
-        if (changed && S.follow && S.pos && S.ready) {
-          map.easeTo({ center: [S.pos.lon, S.pos.lat], duration: 250, offset: offset });
-        }
+      if (sheetDrag && sheetDrag.moved) return;          // the pull places the buttons itself
+      sideAt(sheetRestTop());
+      // only a change of resting height moves the map, gliding together with the panel
+      var offset = visibleOffset(), changed = sheetCameraOffset !== offset[1];
+      sheetCameraOffset = offset[1];
+      var d = (meOn && (tween ? tween.b : shown)) || dotAt();
+      if (changed && S.follow && d && S.ready) {
+        camBusyUntil = performance.now() + 520;
+        map.easeTo({ center: [d.lon, d.lat], duration: 500, offset: offset });
       }
     });
   }
@@ -1226,31 +1258,84 @@
     $('sheet-grab-label').textContent = tr(small ? 'More' : 'Show less');
     sizeSide();
   }
+  function sheetShift(small) { return small ? sheetLimits.large - sheetLimits.small : 0; }
+  function startSheetDrag(y, id, fromBody) {
+    var small = sheetIsSmall();
+    sheetDrag = { id: id, startY: y, y: y, small: small, base: sheetShift(small), moved: false, body: !!fromBody, hist: [[performance.now(), y]], raf: 0 };
+  }
+  function moveSheetDrag(y) {
+    var d = sheetDrag;
+    if (!d) return;
+    d.y = y;
+    var now = performance.now();
+    d.hist.push([now, y]);
+    while (d.hist.length > 2 && now - d.hist[0][0] > 100) d.hist.shift();
+    if (!d.moved) {
+      if (Math.abs(y - d.startY) < 6) return;
+      d.moved = true;
+      $('sheet').classList.add('is-dragging');
+      document.body.classList.add('sheet-dragging');
+    }
+    if (d.raf) return;
+    d.raf = requestAnimationFrame(function () {
+      d.raf = 0;
+      if (sheetDrag !== d) return;
+      var want = d.base + (d.y - d.startY), max = sheetShift(true);
+      if (want < 0) want = -Math.pow(-want, 0.7);                  // past either end it resists, as on an iPhone
+      else if (want > max) want = max + Math.pow(want - max, 0.7);
+      $('sheet').style.transform = 'translate3d(0,' + want.toFixed(1) + 'px,0)';
+      sideAt(sheetRestTop(false) + want);
+    });
+  }
   function finishSheetDrag(cancelled) {
-    if (!sheetDrag) return;
-    var drag = sheetDrag;
+    var d = sheetDrag;
+    if (!d) return;
     sheetDrag = null;
-    var delta = drag.y - drag.startY;
-    // A deliberate pull works even when short content has not filled the expanded sheet.
-    var small = cancelled || !drag.moved ? drag.small : Math.abs(delta) >= 28 ? delta > 0 :
-      drag.height < (sheetLimits.small + sheetLimits.large) / 2;
-    $('sheet').style.removeProperty('height');
+    if (d.raf) cancelAnimationFrame(d.raf);
+    var small = d.small;
+    if (!cancelled && d.moved) {
+      var h0 = d.hist[0], h1 = d.hist[d.hist.length - 1];
+      var v = h1[0] - h0[0] > 8 ? (h1[1] - h0[1]) / (h1[0] - h0[0]) : 0, delta = d.y - d.startY;   // px per ms
+      if (Math.abs(v) > 0.45) small = v > 0;                    // a flick
+      else if (Math.abs(delta) >= 28) small = delta > 0;        // a deliberate pull, even a short one
+    }
+    $('sheet').style.removeProperty('transform');
     $('sheet').classList.remove('is-dragging');
-    sheetClickSuppressed = drag.moved;
+    document.body.classList.remove('sheet-dragging');
+    if (!d.body) sheetClickSuppressed = d.moved;
     setSheetSmall(small);
     var grab = $('sheet-grab');
-    if (grab.hasPointerCapture(drag.id)) grab.releasePointerCapture(drag.id);
+    if (!d.body && typeof d.id === 'number' && grab.hasPointerCapture && grab.hasPointerCapture(d.id)) grab.releasePointerCapture(d.id);
   }
   function sizeSheet() {
-    if (sheetDrag) finishSheetDrag(true);
-    var viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    var bottom = window.innerHeight - $('tabs').getBoundingClientRect().top;
+    var vw = window.innerWidth, vh = window.innerHeight;
+    if (sheetVH && vw === sheetVW && Math.abs(vh - sheetVH) < 90) { sizeSide(); return; }   // Safari's bars moving
+    sheetVW = vw; sheetVH = vh;
+    sheetBottom = parseFloat(getComputedStyle($('sheet')).bottom) || 0;
     // The sheet and tab bar together occupy at most half a phone, including its safe area.
-    sheetLimits.large = Math.max(60, Math.min(420, viewport / 2 - bottom));
-    sheetLimits.small = Math.min(126, sheetLimits.large * 0.6);
-    $('sheet').style.setProperty('--sheet-expanded', sheetLimits.large + 'px');
-    $('sheet').style.setProperty('--sheet-collapsed', sheetLimits.small + 'px');
+    sheetMax = Math.round(Math.max(60, Math.min(420, vh / 2 - sheetBottom)));
+    sheetHome = 0;
+    applySheetLimits();
+    if (S.tab === 'map' && S.view === 'idle') measureHome();
+  }
+  function applySheetLimits() {
+    sheetLimits.large = sheetHome ? Math.min(sheetMax, sheetHome) : sheetMax;
+    sheetLimits.small = Math.round(Math.min(126, sheetLimits.large * 0.6));
+    var st = $('sheet').style;
+    st.setProperty('--sheet-large', sheetLimits.large + 'px');
+    st.setProperty('--sheet-small', sheetLimits.small + 'px');
+    st.setProperty('--sheet-shift', (sheetLimits.large - sheetLimits.small) + 'px');
     sizeSide();
+  }
+  /* The one open height is what the Map tab needs (no empty band under it), measured the first time it shows and
+     after the phone turns, never again because content changed. Longer panels scroll inside it. */
+  function measureHome() {
+    if (sheetHome) return;
+    var body = $('sheet-body'), cs = getComputedStyle($('sheet'));
+    var need = Math.ceil(body.scrollHeight + $('sheet-grab').offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 4);
+    if (!(need > 100)) return;
+    sheetHome = Math.max(200, need);
+    applySheetLimits();
   }
   function sheet(html, view) {
     var key = S.tab + ':' + view, same = key === sheetKey;
@@ -1300,6 +1385,7 @@
     var body = sheet('', 'idle');
     if (!t) return;
     try { t.render(body); } catch (e) { body.innerHTML = '<p class="sub">' + tr('This part did not load. Try again in a moment.') + '</p>'; if (window.console) console.error(e); }
+    if (t.id === 'map') measureHome();
     sizeSide();
   }
   function rerender() { if (S.view === 'idle') showIdle(); }
@@ -1956,7 +2042,7 @@
   function setPractice(on) {
     S.practice = on; store.set('practice', on);
     if (!on && S.pos && S.pos.source === 'pretend') {
-      S.pos = null;
+      S.pos = null; dotFix = null;
       if (meOn) { me.remove(); meOn = false; }
       if (S.ready) map.getSource('acc').setData(EMPTY);
     }
@@ -2070,25 +2156,15 @@
     setTab(b.getAttribute('data-tab'));
   });
   $('sheet-grab').addEventListener('pointerdown', function (ev) {
-    if (!ev.isPrimary || ev.button !== 0) return;
+    if (!ev.isPrimary || ev.button !== 0 || sheetDrag) return;   // a second finger is ignored
     sheetClickSuppressed = false;
-    sheetDrag = { id: ev.pointerId, startY: ev.clientY, y: ev.clientY,
-      startHeight: $('sheet').getBoundingClientRect().height,
-      height: $('sheet').getBoundingClientRect().height,
-      small: $('sheet').classList.contains('is-small'), moved: false };
+    startSheetDrag(ev.clientY, ev.pointerId, false);
     this.setPointerCapture(ev.pointerId);
   });
   $('sheet-grab').addEventListener('pointermove', function (ev) {
     if (!sheetDrag || ev.pointerId !== sheetDrag.id) return;
-    sheetDrag.y = ev.clientY;
-    var delta = sheetDrag.y - sheetDrag.startY;
-    if (!sheetDrag.moved && Math.abs(delta) < 6) return;
-    sheetDrag.moved = true;
-    sheetDrag.height = Math.max(sheetLimits.small, Math.min(sheetLimits.large, sheetDrag.startHeight - delta));
-    $('sheet').classList.add('is-dragging');
-    $('sheet').style.height = sheetDrag.height + 'px';
-    ev.preventDefault();
-    sizeSide();
+    moveSheetDrag(ev.clientY);
+    if (sheetDrag && sheetDrag.moved) ev.preventDefault();
   });
   $('sheet-grab').addEventListener('pointerup', function (ev) {
     if (!sheetDrag || ev.pointerId !== sheetDrag.id) return;
@@ -2097,7 +2173,36 @@
   });
   ['pointercancel', 'lostpointercapture'].forEach(function (name) {
     $('sheet-grab').addEventListener(name, function (ev) {
-      if (sheetDrag && ev.pointerId === sheetDrag.id) finishSheetDrag(true);
+      if (sheetDrag && ev.pointerId === sheetDrag.id) finishSheetDrag(name === 'pointercancel');
+    });
+  });
+  /* Dragging the panel's content moves the panel only when the content cannot scroll that way: the list is at its
+     top and the finger pulls down, or the panel is small. Otherwise the content scrolls as usual. */
+  var bodyTouch = null;
+  function touchById(list, id) { for (var i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i]; return null; }
+  $('sheet-body').addEventListener('touchstart', function (ev) {
+    if (ev.touches.length !== 1 || sheetDrag) { bodyTouch = null; return; }
+    var t = ev.touches[0];
+    bodyTouch = { id: t.identifier, x: t.clientX, y: t.clientY, decided: false };
+  }, { passive: true });
+  $('sheet-body').addEventListener('touchmove', function (ev) {
+    if (!bodyTouch) return;
+    if (ev.touches.length > 1) { if (sheetDrag && sheetDrag.body) finishSheetDrag(true); bodyTouch = null; return; }
+    var t = touchById(ev.touches, bodyTouch.id);
+    if (!t) return;
+    if (!bodyTouch.decided) {
+      var dx = t.clientX - bodyTouch.x, dy = t.clientY - bodyTouch.y;
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      bodyTouch.decided = true;
+      if (Math.abs(dy) > Math.abs(dx) && (sheetIsSmall() || (dy > 0 && $('sheet-body').scrollTop <= 0))) startSheetDrag(bodyTouch.y, 'touch', true);
+      else { bodyTouch = null; return; }
+    }
+    if (sheetDrag && sheetDrag.body) { ev.preventDefault(); moveSheetDrag(t.clientY); }
+  }, { passive: false });
+  ['touchend', 'touchcancel'].forEach(function (name) {
+    $('sheet-body').addEventListener(name, function () {
+      if (sheetDrag && sheetDrag.body) finishSheetDrag(name === 'touchcancel');
+      bodyTouch = null;
     });
   });
   $('sheet-grab').addEventListener('click', function (ev) {
@@ -2112,8 +2217,7 @@
     setSheetSmall(ev.key !== 'ArrowUp');
   });
   window.addEventListener('resize', sizeSheet);
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', sizeSheet);
-  if (window.ResizeObserver) new ResizeObserver(sizeSide).observe($('sheet'));
+  window.addEventListener('orientationchange', function () { sheetVH = 0; setTimeout(sizeSheet, 250); });
   sizeSheet();
   $('btn-look').addEventListener('click', function () { if (S.view === 'look') back(); else showLook(); });
   $('btn-view').addEventListener('click', function () { S.tilt = !S.tilt; store.set('tilt2', S.tilt); applyTilt(); toast(S.tilt ? tr('3D view. Two fingers turn and tilt.') : tr('Flat view.')); });
@@ -2218,6 +2322,13 @@
       setPos({ lat: at[0], lon: at[1], acc: 5, source: 'pretend', t: Date.now() });
       map.easeTo({ center: [at[1], at[0]], zoom: 15, bearing: summitBearing(at[0], at[1]), offset: visibleOffset(), duration: 0 });
     } else if (S.started) {
+      // open where you were last time, zoomed in, with a grey "last seen" dot, then glide to the real fix when the
+      // phone finds you (a first fix on an iPhone can take a while; 16 Dec: "takes a really long time to load into me")
+      var last = store.get('last', null);
+      if (last && !query.has('cam') && Date.now() - last.t < 3 * 86400000 && last.lat > 42.70 && last.lat < 43.02 && last.lon > 140.40 && last.lon < 140.92) {
+        lastSeen = new maplibregl.Marker({ element: el('me stale', '<div class="dot"></div>'), subpixelPositioning: true }).setLngLat([last.lon, last.lat]).addTo(map);
+        map.easeTo({ center: [last.lon, last.lat], zoom: 15.3, bearing: summitBearing(last.lat, last.lon), offset: visibleOffset(), duration: 0 });
+      }
       startGPS();
       setFollow('fixed');
       document.addEventListener('touchend', function once() { document.removeEventListener('touchend', once, true); startCompass(); }, true);
@@ -2239,6 +2350,14 @@
   });
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(function () { /* offline copy is a bonus */ });
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      // an app on the Home Screen brought back from the background never reloads the page: look for a new version then
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') reg.update().catch(function () { /* offline */ }); });
+    }).catch(function () { /* offline copy is a bonus */ });
+    var hadWorker = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadWorker) toast(tr('Easy Way has updated. The new version opens next time.'), 5000);
+      hadWorker = true;
+    });
   }
 })();
