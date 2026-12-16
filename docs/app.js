@@ -8,6 +8,8 @@
   var COLOR = ['#1faa59', '#e5343a', '#20232a', '#20232a'];
   var TEXT = ['#0d6b36', '#b3151b', '#20232a', '#20232a'];
   var LIFT_COLOR = '#3a3f4b';
+  /* your way on the map: blue where you ski, violet where you ride a lift, grey where you walk, red above your level */
+  var ROUTE_SKI = '#2f86ff', ROUTE_LIFT = '#8b5cf6', ROUTE_WALK = '#8a94a6', ROUTE_ABOVE = '#ff3b30';
   var LEVEL_NAME = { 0: 'Green only', 1: 'Green + red', 3: 'All runs' };
   /* Text a person reads, in the chosen language (js/i18n.js). The English text is the key. */
   function tr(e, v) {
@@ -343,7 +345,7 @@
     map.addLayer({ id: 'acc-line', type: 'line', source: 'acc', paint: { 'line-color': '#1f6fe0', 'line-width': 1, 'line-opacity': 0.6 } });
 
     map.addLayer({ id: 'route-halo', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': ['case', ['==', ['get', 'above'], 1], '#ff3b30', '#2f86ff'], 'line-opacity': 0.6,
+      paint: { 'line-color': ['case', ['==', ['get', 'above'], 1], ROUTE_ABOVE, ['==', ['get', 'kind'], 'lift'], ROUTE_LIFT, ['==', ['get', 'kind'], 'walk'], ROUTE_WALK, ROUTE_SKI], 'line-opacity': 0.6,
         'line-width': ['interpolate', ['linear'], ['zoom'], 11, 9, 14, 17, 17, 28] } });
 
     var kOk = ['case', OK, 1, 0.55];
@@ -376,6 +378,14 @@
 
     map.addLayer({ id: 'route-dots', type: 'line', source: 'route', layout: { 'line-cap': 'round' },
       paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2, 16, 3.4], 'line-dasharray': [0.1, 2.6] } });
+    // the step numbers, the same as in the list of steps (16 Dec)
+    map.addSource('routepts', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'route-num-bg', type: 'circle', source: 'routepts',
+      paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 7, 15, 11], 'circle-color': ['case', ['==', ['get', 'above'], 1], ROUTE_ABOVE, ['==', ['get', 'kind'], 'lift'], ROUTE_LIFT, ['==', ['get', 'kind'], 'walk'], ROUTE_WALK, ROUTE_SKI],
+        'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2, 'circle-pitch-alignment': 'map' } });
+    map.addLayer({ id: 'route-num', type: 'symbol', source: 'routepts',
+      layout: { 'text-field': ['to-string', ['get', 'n']], 'text-font': ['Noto Sans Medium'], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 9, 15, 13], 'text-allow-overlap': true, 'text-ignore-placement': true },
+      paint: { 'text-color': '#ffffff' } });
 
     map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12, layout: SCENE_OFF,
       paint: { 'fill-extrusion-color': '#e7dfd0', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.96 } });
@@ -459,7 +469,8 @@
       var closed = S.blockedLifts && S.blockedLifts[l.id] ? 1 : 0, trap = S.liftSafe && S.liftSafe[i] && !S.liftSafe[i].ok ? 1 : 0;
       ends.push({ type: 'Feature', properties: { end: 'b', trap: 0 }, geometry: { type: 'Point', coordinates: l.coords[0] } });
       ends.push({ type: 'Feature', properties: { end: 't', trap: trap }, geometry: { type: 'Point', coordinates: l.coords[l.coords.length - 1] } });
-      return { type: 'Feature', properties: { name: clean(l.name), closed: closed, w: l.type === 'gondola' || l.type === 'mixed_lift' ? 1.5 : 1 },
+      var kind = l.type === 'gondola' || l.type === 'mixed_lift' || l.type === 'cable_car' ? 'gondola' : l.type === 'magic_carpet' ? 'carpet' : 'chair';
+      return { type: 'Feature', properties: { name: clean(l.name), closed: closed, kind: kind, w: kind === 'gondola' ? 1.5 : 1 },
         geometry: { type: 'LineString', coordinates: l.coords } };
     }) });
     map.getSource('liftpts').setData({ type: 'FeatureCollection', features: ends });
@@ -515,9 +526,14 @@
   /* Facility pictograms on the map, once the icon set has loaded. Until then the plain dots stay. */
   function mapIcons() {
     if (!window.SkiIcons || !SkiIcons.image || map.getLayer('places-icon')) return;
-    var want = [['food', '#20232a'], ['wc', '#20232a'], ['firstaid', '#e5343a']];
+    var want = [['food', '#20232a'], ['wc', '#20232a'], ['firstaid', '#e5343a'], ['gondola', LIFT_COLOR], ['chairlift', LIFT_COLOR]];
     Promise.all(want.map(function (w) { return SkiIcons.image(w[0], { size: 44, bg: w[1], fg: '#ffffff' }); })).then(function (imgs) {
       imgs.forEach(function (img, i) { if (!map.hasImage('pin-' + want[i][0])) map.addImage('pin-' + want[i][0], img, { pixelRatio: 2 }); });
+      // which kind of lift each line is: a gondola cabin or a chair, a few times along the line (16 Dec)
+      if (!map.getLayer('lifts-icon')) map.addLayer({ id: 'lifts-icon', type: 'symbol', source: 'lifts', minzoom: 12.4, filter: ['!=', ['get', 'kind'], 'carpet'],
+        layout: { 'symbol-placement': 'line', 'symbol-spacing': 260, 'icon-image': ['match', ['get', 'kind'], 'gondola', 'pin-gondola', 'pin-chairlift'],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 12.4, 0.36, 16, 0.55], 'icon-rotation-alignment': 'viewport', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+        paint: { 'icon-opacity': ['case', ['==', ['get', 'closed'], 1], 0.5, 1] } }, 'lifts-label');
       map.addLayer({ id: 'places-icon', type: 'symbol', source: 'places', minzoom: 12.6,
         layout: { 'icon-image': ['match', ['get', 'kind'], 'toilets', 'pin-wc', 'firstaid', 'pin-firstaid', 'pin-food'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 16, 0.6], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
         paint: { 'icon-opacity': ['step', ['zoom'], 0, 13.6, 1] } }, 'places-label');
@@ -947,14 +963,17 @@
 
   function drawRoute() {
     if (!S.ready) return;
-    if (!S.route) { map.getSource('route').setData(EMPTY); pin('dest', null); return; }
-    var N = S.data.graph.nodes, all = [];
-    var feats = S.route.plan.steps.map(function (s) {
+    if (!S.route) { map.getSource('route').setData(EMPTY); map.getSource('routepts').setData(EMPTY); pin('dest', null); return; }
+    var N = S.data.graph.nodes, all = [], nums = [];
+    var feats = S.route.plan.steps.map(function (s, i) {
       var pts = s.nodes.map(function (n) { return [N[n][1], N[n][0]]; });
       all = all.concat(pts);
-      return { type: 'Feature', properties: { above: s.above ? 1 : 0 }, geometry: { type: 'LineString', coordinates: pts } };
+      var kind = s.kind === 'up' || s.kind === 'down' ? 'lift' : s.kind;
+      nums.push({ type: 'Feature', properties: { n: i + 1, kind: kind, above: s.above ? 1 : 0 }, geometry: { type: 'Point', coordinates: pts[0] } });
+      return { type: 'Feature', properties: { above: s.above ? 1 : 0, kind: kind }, geometry: { type: 'LineString', coordinates: pts } };
     });
     map.getSource('route').setData({ type: 'FeatureCollection', features: feats });
+    map.getSource('routepts').setData({ type: 'FeatureCollection', features: nums });
     var end = N[S.route.plan.path.end];
     pin('dest', end[0], end[1]);
     all.push([end[1], end[0]]);
@@ -1130,6 +1149,7 @@
     sheetKey = key;
     S.view = view;
     body.innerHTML = html;
+    body.scrollLeft = 0;           // panels never sit pushed sideways
     body.scrollTop = scroll;
     // Tab renderers fill the returned body after this call. Restore after that fill as well.
     requestAnimationFrame(function () { if (render === sheetRender) body.scrollTop = scroll; });
@@ -1179,6 +1199,7 @@
       '<span class="k-chip"><i class="k-line" style="background:' + COLOR[1] + '"></i>' + tr('Red: medium') + '</span>' +
       '<span class="k-chip"><i class="k-line" style="background:' + COLOR[2] + '"></i>' + tr('Black: hard') + '</span>' +
       '<span class="k-chip"><i class="k-line is-lift" style="background:' + LIFT_COLOR + '"></i>' + tr('Lift') + '</span>' +
+      '<button type="button" class="k-chip is-action" data-act="key">' + tr('Full key') + '</button>' +
       '<button type="button" class="k-chip is-action" data-act="settings">' + tr('Showing: {level}', { level: levelLow() }) + '</button></div>';
   }
   function renderMapTab(body) {
@@ -1534,7 +1555,8 @@
       if (S.small && (i < r.step || i > r.step + 1)) return;
       var x = stepText(s), cls = (i === r.step && S.pos ? 'now' : i < r.step ? 'done' : '') + (s.above ? ' above' : '');
       var left = i === r.step && S.pos && r.left != null && s.kind !== 'up' && s.kind !== 'down' ? tr('{dist} left', { dist: metres(r.left) }) : x.m;
-      list += '<li class="' + cls + '"><span class="n">' + (i + 1) + '</span><span class="t">' + x.t + '</span><span class="m">' + left + '</span></li>';
+      var kc = s.above ? ROUTE_ABOVE : s.kind === 'up' || s.kind === 'down' ? ROUTE_LIFT : s.kind === 'walk' ? ROUTE_WALK : ROUTE_SKI;
+      list += '<li class="' + cls + '"><span class="n" style="background:' + kc + '">' + (i + 1) + '</span><span class="t">' + x.t + '</span><span class="m">' + left + '</span></li>';
     });
     html = '<div class="head"><h2>' + title + '</h2><button class="x" data-act="end" type="button">' + tr('End') + '</button></div>' +
       turnHtml(r) +
@@ -1744,18 +1766,59 @@
       '</div>' +
       '<p class="fine">' + tr('Trail map is drawn from real map data and works without signal once it has loaded. Satellite is a summer photo; it and the street map need signal. Steepness is a guide only: narrow tracks cut across a steep hillside read steeper than they ski.') + '</p>', 'look');
   }
+  /* The full key: every line, dot and badge drawn the way the map draws it (16 Dec: Charlie asked for a key for
+     every kind of line). Opened from the key button on the map, the "All lines and dots" chip, or More. */
+  var KEY_BG = '#f2f7f7';
+  function keySample(inner) { return '<svg class="key-s" viewBox="0 0 48 20" width="48" height="20" aria-hidden="true"><rect width="48" height="20" rx="6" fill="' + KEY_BG + '"/>' + inner + '</svg>'; }
+  function keyLine(color, o) {
+    o = o || {};
+    var w = o.w || 3.4, d = 'M5 10H43';
+    return keySample((o.halo ? '<path d="' + d + '" stroke="' + o.halo + '" stroke-opacity="0.6" stroke-width="12" stroke-linecap="round"/>' : '') +
+      (o.casing === false ? '' : '<path d="' + d + '" stroke="' + (o.casing || '#ffffff') + '" stroke-width="' + (w + 3.6) + '" stroke-linecap="round"/>') +
+      '<path d="' + d + '" stroke="' + color + '" stroke-width="' + w + '" stroke-linecap="round"' + (o.dash ? ' stroke-dasharray="' + o.dash + '"' : '') + (o.faded ? ' stroke-opacity="0.55"' : '') + '/>' + (o.extra || ''));
+  }
+  function keyDot(fill, stroke, r) { return keySample('<circle cx="24" cy="10" r="' + (r || 5) + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="2"/>'); }
+  function keyBadge(name, bg) { return '<span class="key-b" style="background:' + bg + '">' + (window.SkiIcons ? SkiIcons.svg(name, 15, '#ffffff') : '') + '</span>'; }
+  function keyRow(sample, text) { return '<div class="key-row">' + sample + '<span>' + text + '</span></div>'; }
   function showKey() {
-    sheet(head(tr('What the map shows')) +
-      '<div class="key">' +
-      '<i style="border-color:#17a352"></i><span>' + tr('<b>Green</b>: beginner runs') + '</span>' +
-      '<i style="border-color:#e02b30"></i><span>' + tr('<b>Red</b>: intermediate') + '</span>' +
-      '<i style="border-color:#15130f"></i><span>' + tr('<b>Black</b>: advanced (dashed = expert)') + '</span>' +
-      '<i style="border-color:#27355f;border-top-width:3px"></i><span>' + tr('<b>Lifts</b>: filled dot is the bottom, open dot the top') + '</span>' +
-      '<i style="border-color:#2f86ff;border-top-width:9px;opacity:.6"></i><span>' + tr('<b>Your way</b>, once you pick somewhere to go') + '</span>' +
-      '<i style="border-color:#e02b30;border-top-width:9px;width:9px;border-radius:50%;margin-left:17px"></i><span>' + tr('<b>Red dot at a lift top</b>: no way down from there within your level') + '</span>' +
-      '</div>' +
-      '<p class="fine">' + tr('Thin, faded runs are above the level you chose. The white arrows on a run point downhill. The blue dot is you; the blue fan shows which way the phone is pointing. A purple dot is a practice spot.') + '</p>' +
-      '<p class="fine">' + tr('Tap the target button once to follow yourself, twice to make the map turn with you. Tap any run or lift for its details.') + '</p>', 'key');
+    var dots = '<path d="M5 10H43" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 5"/>';
+    var arrows = '<path d="M15 7l4 3-4 3M27 7l4 3-4 3" stroke="#ffffff" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+    var html = head(tr('What the map shows')) +
+      '<h3 class="key-h">' + tr('Ski runs') + '</h3>' +
+      keyRow(keyLine(COLOR[0]), tr('<b>Green</b>: easy, for beginners')) +
+      keyRow(keyLine(COLOR[1]), tr('<b>Red</b>: medium')) +
+      keyRow(keyLine(COLOR[2]), tr('<b>Black</b>: hard')) +
+      keyRow(keyLine(COLOR[2], { dash: '5 4' }), tr('<b>Dashed</b>: expert only, or closed today')) +
+      keyRow(keyLine(COLOR[1], { faded: true, w: 2.4 }), tr('<b>Thin and faded</b>: above the level you chose')) +
+      keyRow(keyLine(COLOR[0], { extra: arrows }), tr('<b>White arrows</b> point downhill')) +
+      '<h3 class="key-h">' + tr('Lifts and gondolas') + '</h3>' +
+      keyRow(keyLine(LIFT_COLOR, { w: 3.3 }) + keyBadge('gondola', LIFT_COLOR), tr('<b>Gondola</b>: closed cabins (the cabin badge sits on the line)')) +
+      keyRow(keyLine(LIFT_COLOR, { w: 2.2 }) + keyBadge('chairlift', LIFT_COLOR), tr('<b>Chairlift</b> (the chair badge sits on the line)')) +
+      keyRow(keyLine(LIFT_COLOR, { w: 2, casing: false, dash: '3 5', faded: true }), tr('<b>Dashed lift</b>: not running right now')) +
+      keyRow(keyDot(LIFT_COLOR, '#ffffff'), tr('<b>Filled dot</b>: bottom station, where you get on')) +
+      keyRow(keyDot('#ffffff', LIFT_COLOR), tr('<b>Open dot</b>: top station')) +
+      keyRow(keyDot('#e02b30', '#ffffff', 6), tr('<b>Red dot at a top</b>: no way down from there at your level')) +
+      '<h3 class="key-h">' + tr('Your way, once you pick where to go') + '</h3>' +
+      keyRow(keyLine(ROUTE_SKI, { casing: false, w: 0.1, halo: ROUTE_SKI, extra: dots }), tr('<b>Blue</b>: ski this part')) +
+      keyRow(keyLine(ROUTE_LIFT, { casing: false, w: 0.1, halo: ROUTE_LIFT, extra: dots }), tr('<b>Violet</b>: ride this lift')) +
+      keyRow(keyLine(ROUTE_WALK, { casing: false, w: 0.1, halo: ROUTE_WALK, extra: dots }), tr('<b>Grey</b>: walk or slide across')) +
+      keyRow(keyLine(ROUTE_ABOVE, { casing: false, w: 0.1, halo: ROUTE_ABOVE, extra: dots }), tr('<b>Red</b>: harder than your level')) +
+      keyRow(keySample('<circle cx="24" cy="10" r="8" fill="' + ROUTE_SKI + '" stroke="#fff" stroke-width="2"/><text x="24" y="14" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">2</text>'), tr('<b>Numbers</b>: the steps, the same as in the list')) +
+      '<h3 class="key-h">' + tr('You and your family') + '</h3>' +
+      keyRow(keySample('<circle cx="24" cy="10" r="9" fill="#1f6fe0" fill-opacity="0.12" stroke="#1f6fe0" stroke-opacity="0.6"/><path d="M24 10 19 1h10Z" fill="#1f6fe0" fill-opacity="0.55"/><circle cx="24" cy="10" r="4.5" fill="#1f6fe0" stroke="#fff" stroke-width="2"/>'),
+        tr('<b>Blue dot</b>: you. The fan shows which way the phone points; the pale circle, how sure the GPS is')) +
+      keyRow(keyDot('#8a39c9', '#ffffff'), tr('<b>Purple dot</b>: a practice spot, not your real place')) +
+      keyRow(keySample('<circle cx="24" cy="10" r="8" fill="#f59e0b" stroke="#fff" stroke-width="2"/><text x="24" y="14" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">M</text>'), tr('<b>Round letter</b>: a family member who shares their place')) +
+      '<h3 class="key-h">' + tr('Places') + '</h3>' +
+      keyRow(keyBadge('food', '#20232a'), tr('Food and drink')) +
+      keyRow(keyBadge('wc', '#20232a'), tr('Toilets')) +
+      keyRow(keyBadge('firstaid', '#e5343a'), tr('First aid and ski patrol')) +
+      '<h3 class="key-h">' + tr('Everything else') + '</h3>' +
+      keyRow(keyLine('#ffffff', { casing: '#c3ccd4', w: 4 }), tr('<b>Road</b> (white with a grey edge)')) +
+      keyRow(keyLine('#9fbcc0', { casing: false, w: 1.1 }), tr('<b>Thin grey-green lines</b>: height, every 50 m (thicker every 250 m)')) +
+      keyRow(keyLine('#9fc3e6', { casing: false, w: 2 }), tr('<b>Light blue</b>: stream')) +
+      '<p class="fine">' + tr('Tap the target button once to follow yourself, twice to make the map turn with you. Tap any run or lift for its details.') + '</p>';
+    sheet(html, 'key');
   }
 
   var toastTimer = null;
@@ -1824,6 +1887,7 @@
       case 'close': pin('info', null); back(); break;
       case 'search': showSearch(''); break;
       case 'settings': showSettings(); break;
+      case 'key': showKey(); break;
       case 'open-go': setTab('go'); break;
       case 'end': endRoute(); break;
       case 'fit': fitRoute(); break;
@@ -1922,6 +1986,7 @@
     toast(north ? tr('Uphill is at the top.') : tr('North is at the top.'));
   });
   $('gps').addEventListener('click', function () { if (S.gpsFail) locationHelp(); else locateMe(); });
+  $('btn-key').addEventListener('click', function () { if (S.view === 'key') back(); else showKey(); });
   map.on('rotate', drawCompass);
   $('btn-locate').addEventListener('click', locateMe);
   $('status').addEventListener('click', function () {
