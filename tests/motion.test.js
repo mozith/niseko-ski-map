@@ -408,5 +408,74 @@ function stillRun(make, ms) {
   check('a small wobble (3 degrees) is ignored: the arrow stays put, never more than 5 degrees off', small(3) <= 5, small(3).toFixed(1) + ' degrees off');
 }
 
+/* ---------- 5. the way ahead at the top while navigating (17 Dec) ---------- */
+{
+  // a made-up way: node list in metres from a start point, turned into lat/lon
+  const LAT0 = 42.86, LON0 = 140.69, KX = Math.cos(LAT0 * Math.PI / 180) * 111320, KY = 110540;
+  const fake = (xy) => {
+    const nodes = xy.map(([x, y]) => [LAT0 + y / KY, LON0 + x / KX, 500]);
+    return { net: { data: { graph: { nodes } } }, plan: { steps: [{ nodes: nodes.map((_, i) => i) }] }, nodes };
+  };
+  const ride = (way, speed, noise, seed) => {          // ski along the way, a GPS reading a second
+    const r = rng(seed || 5), up = new M.WayUp(), N = way.nodes, seg = [];
+    for (let i = 1; i < N.length; i++) seg.push(R.dist(N[i - 1][0], N[i - 1][1], N[i][0], N[i][1]));
+    const total = seg.reduce((a, b) => a + b, 0);
+    const at = (d) => { for (let i = 0; i < seg.length; i++) { if (d <= seg[i]) { const u = d / seg[i]; return [N[i][0] + (N[i + 1][0] - N[i][0]) * u, N[i][1] + (N[i + 1][1] - N[i][1]) * u]; } d -= seg[i]; } return N[N.length - 1]; };
+    const targets = [];
+    for (let d = 0; d < total; d += speed) {
+      const p = at(d), pr = R.progress(way.net, way.plan, p[0] + r.gauss() * noise / KY, p[1] + r.gauss() * noise / KX);
+      up.push(pr.ahead);
+      targets.push({ d, b: up.target, track: up.track });
+    }
+    return { turns: up.turns, targets };
+  };
+  // a run that zigzags down the hill (south): 40 m legs, 60 degrees either side of the fall line, 640 m in all
+  const zz = [[0, 0]]; for (let i = 1; i <= 16; i++) { const a = (180 + (i % 2 ? 60 : -60)) * Math.PI / 180, q = zz[i - 1]; zz.push([q[0] + Math.sin(a) * 40, q[1] + Math.cos(a) * 40]); }
+  const z = ride(fake(zz), 7, 3);
+  const zOff = Math.max(...z.targets.map((x) => Math.abs(M.angDiff(x.b, 180))));
+  check('a zigzag run: the map turns once at the start and then stays put', z.turns <= 1, z.turns + ' turns');
+  check('a zigzag run: the way ahead stays down the hill, within 25 degrees', zOff <= 25, f1(zOff) + ' degrees at most');
+  // a sharp corner: 300 m south, then 300 m east
+  const c = ride(fake([[0, 0], [0, -300], [300, -300]]), 7, 3);
+  const before = c.targets.filter((x) => x.d < 100), after = c.targets.filter((x) => x.d > 300 + 40);
+  check('a sharp corner: south before it', before.every((x) => Math.abs(M.angDiff(x.b, 180)) <= 20), 'first 100 m');
+  check('a sharp corner: east after it', after.every((x) => Math.abs(M.angDiff(x.b, 90)) <= 20), 'from 40 m past the corner');
+  check('a sharp corner: one smooth turn round it (two at most), not a series of steps', c.turns >= 2 && c.turns <= 3, (c.turns - 1) + ' turns after the first');
+  // standing still with GPS wobble of 5 m on a straight way: never turns after the first
+  const st = { net: fake([[0, 0], [0, -500]]).net, plan: fake([[0, 0], [0, -500]]).plan };
+  const sr = rng(9), su = new M.WayUp();
+  for (let i = 0; i < 120; i++) su.push(R.progress(st.net, st.plan, LAT0 - 100 / KY + sr.gauss() * 5 / KY, LON0 + sr.gauss() * 5 / KX).ahead);
+  const sTurns = su.turns;
+  check('standing still, GPS wobbling 5 m: the map turns once and never again in 2 minutes', sTurns === 1, sTurns + ' turns');
+  // a real way on the mountain: King Gondola top to the Ace Family lift
+  const L = data.lifts, kg = L.find((l) => l.name === 'King Gondola'), af = L.find((l) => l.name === 'Ace Family Quad #1');
+  const top = kg.pts[kg.pts.length - 1], start = R.nearestNode(net, top[0], top[1], 200);
+  const plan = R.plan(net, start.node, [af.b], { level: 0 });
+  if (check('a real way is found from the King Gondola top to the Ace Family lift', !!(plan && plan.steps.length))) {
+    const nodes = [].concat(...plan.steps.map((s) => s.nodes)).filter((n, i, a) => i === 0 || n !== a[i - 1]);
+    const real = { net, plan, nodes: nodes.map((n) => data.graph.nodes[n]) };
+    // progress over a multi-step way uses the real plan, so ride the real nodes
+    const rr = rng(21), ru = new M.WayUp(), N = real.nodes; let len = 0, worst = [];
+    for (let i = 1; i < N.length; i++) {
+      const sg = R.dist(N[i - 1][0], N[i - 1][1], N[i][0], N[i][1]); len += sg;
+      for (let u = 0; u < sg; u += 7) {
+        const p = [N[i - 1][0] + (N[i][0] - N[i - 1][0]) * u / sg, N[i - 1][1] + (N[i][1] - N[i - 1][1]) * u / sg];
+        const pr = R.progress(net, plan, p[0] + rr.gauss() * 3 / KY, p[1] + rr.gauss() * 3 / KX);
+        ru.push(pr.ahead);
+        if (pr.ahead != null) worst.push(Math.abs(M.angDiff(ru.target, pr.ahead)));
+      }
+    }
+    const rTurns = ru.turns, perKm = rTurns / (len / 1000);
+    check('the real way: the map turns at most 8 times a kilometre', perKm <= 8, f1(perKm) + ' a km, ' + rTurns + ' turns over ' + Math.round(len) + ' m');
+    check('the real way: the top of the map is never more than 20 degrees off the way ahead', Math.max(...worst) <= 20.01, f1(Math.max(...worst)) + ' degrees at most');
+  }
+  // the glide: a quarter turn arrives within 5 degrees in under a second, never jumping more than 10 degrees a frame
+  const g = new M.WayUp(); let b = 0, t = 0, hit = null, jump = 0;
+  for (; t < 4000; t += 16) { const s = g.step(b, 90, t); jump = Math.max(jump, Math.abs(M.angDiff(b, s.b))); b = s.b; if (hit === null && Math.abs(M.angDiff(b, 90)) <= 5) hit = t; }
+  check('a quarter turn of the way glides round within 5 degrees in under 1.5 s', hit !== null && hit <= 1500, hit + ' ms');
+  check('the glide never jumps more than 10 degrees in one screen frame', jump <= 10, f1(jump) + ' degrees');
+  check('the glide ends exactly on the way ahead (within 4 s)', Math.abs(M.angDiff(b, 90)) < 0.01);
+}
+
 console.log(failed ? `\n${failed} of ${passed + failed} checks FAILED` : `\nAll ${passed} checks passed`);
 process.exit(failed ? 1 : 0);

@@ -451,7 +451,34 @@
       var p = N[s.nodes[i]], q = N[s.nodes[i + 1]], seg = dist(p[0], p[1], q[0], q[1]);
       left += i === best.at ? seg * (1 - best.t) : seg;
     }
-    return { step: best.step, off: best.d, left: Math.round(left) };
+    return { step: best.step, off: best.d, left: Math.round(left), ahead: ahead(N, planned, best) };
+  }
+
+  /* The way ahead (17 Dec, Charlie: "set me in the direction where I'm supposed to be going, like Google Maps"): the
+     direction along the next AHEAD metres of the way from where you are on it, across the next steps too. Long enough
+     that the bends of one run don't swing it. Near the end the stretch keeps its length and reaches back behind you,
+     so the last bends don't swing it either. Null when the whole way is too short to say. */
+  var AHEAD = 160;
+  function ahead(N, planned, at) {
+    var pts = [], cum = [0], here = 0;
+    planned.steps.forEach(function (s, si) {
+      s.nodes.forEach(function (n, k) {
+        var p = N[n], q = pts[pts.length - 1];
+        if (q && q[0] === p[0] && q[1] === p[1]) return;
+        if (q) cum.push(cum[cum.length - 1] + dist(q[0], q[1], p[0], p[1]));
+        pts.push(p);
+        if (si === at.step && k === at.at) here = cum[cum.length - 1];
+      });
+    });
+    var st = planned.steps[at.step].nodes, a = N[st[at.at]], b = N[st[Math.min(at.at + 1, st.length - 1)]];
+    here += dist(a[0], a[1], b[0], b[1]) * at.t;
+    var total = cum[cum.length - 1], to = Math.min(here + AHEAD, total), from = Math.max(0, to - AHEAD);
+    function pointAt(d) {
+      for (var i = 1; i < cum.length; i++) if (cum[i] >= d) { var u = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * u, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * u]; }
+      return pts[pts.length - 1];
+    }
+    var f = pointAt(from), t = pointAt(to);
+    return dist(f[0], f[1], t[0], t[1]) > 15 ? bearing(f[0], f[1], t[0], t[1]) : null;
   }
 
   return {

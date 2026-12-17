@@ -11,6 +11,8 @@
                  closer for two readings in a row, or the old one is well behind you.
    4. Heading    turns the compass arrow: quick on a real turn, still while you stand (a 5 degree dead band,
                  as phone makers advise), always the short way round.
+   5. WayUp      while navigating, keeps the way ahead at the top of the map: still until the route bends more
+                 than 20 degrees, then one smooth turn round the bend (17 Dec).
 
    No map drawing here, so the same file runs in the phone and in the tests (tests/motion.test.js). */
 (function (root, factory) {
@@ -297,6 +299,39 @@
     return { h: this.shown, settled: false };
   };
 
-  return { Smoother: Smoother, LiftLock: LiftLock, RunHold: RunHold, Heading: Heading,
+  /* ================================================================ 5. the way ahead at the top (17 Dec)
+     Charlie: "stop auto rotating the navigation, set me in the direction where I'm supposed to be going, like Google
+     Maps". While navigating, the top of the map points along the route; the direction comes from route.js (the point
+     160 m further along the way), never from the compass. The map only turns when the way ahead has turned more than
+     WAY_BAND degrees, then glides round steadily, so the bends of one run and GPS wobble leave it still. */
+  var WAY_BAND = 20, WAY_CALM = 3, WAY_TAU = 450;   // 450 ms: one reading a second blends into one steady turn
+  function WayUp() { this.target = null; this.last = null; this.track = false; this.calm = 0; this.turns = 0; this.t = 0; }
+  WayUp.prototype.reset = function () { this.target = null; this.last = null; this.track = false; this.calm = 0; };
+  /* A new way-ahead direction (about once a second). Holding, the map stays put until the way ahead is more than
+     WAY_BAND degrees off; then it follows the way round the bend, as one smooth turn, until the direction is steady
+     again (two readings within WAY_CALM degrees). Returns true when the direction to show has changed. */
+  WayUp.prototype.push = function (b) {
+    if (b === null || b === undefined || isNaN(b)) return false;
+    b = norm(b);
+    if (this.target === null) { this.target = this.last = b; this.turns++; return true; }
+    var before = this.target;
+    if (!this.track && Math.abs(angDiff(this.target, b)) > WAY_BAND) { this.track = true; this.calm = 0; this.turns++; }
+    if (this.track) {
+      if (Math.abs(angDiff(this.last, b)) < WAY_CALM) { if (++this.calm >= 2) this.track = false; } else this.calm = 0;
+      this.target = b;
+    }
+    this.last = b;
+    return Math.abs(angDiff(before, this.target)) > 0.05;
+  };
+  /* Once a screen frame: from the map's bearing now toward the one wanted. Returns { b, settled }. */
+  WayUp.prototype.step = function (cur, want, now) {
+    var dt = Math.max(0, Math.min(34, now - this.t));
+    this.t = now;
+    var d = angDiff(cur, want);
+    if (Math.abs(d) < 0.2) return { b: norm(want), settled: true };
+    return { b: norm(cur + d * (1 - Math.exp(-dt / WAY_TAU))), settled: false };
+  };
+
+  return { Smoother: Smoother, LiftLock: LiftLock, RunHold: RunHold, Heading: Heading, WayUp: WayUp, WAY_BAND: WAY_BAND,
     shape: shape, project: project, pointAt: pointAt, angDiff: angDiff };
 });

@@ -5,11 +5,11 @@
      (the ?v= number), and a new version is fetched in the background and used from the next opening;
    - map pictures (satellite, street) are kept after their first use, at most MAX_TILES of them, oldest out first,
      so the phone never runs out of room for the app itself. */
-var CACHE = 'easyway-v19';
+var CACHE = 'easyway-v20';
 var TILES = 'easyway-tiles-1';
 var TILE_HOSTS = ['cyberjapandata.gsi.go.jp', 'tile.openstreetmap.org'];
 var MAX_TILES = 1500;
-var V = '?v=19';
+var V = '?v=20';
 var FILES = ['./', 'index.html', 'js/i18n.js' + V, 'js/i18n/zh-core.js' + V, 'js/i18n/zh-features.js' + V, 'js/i18n/zh-record.js' + V, 'style.css' + V, 'css/kit.css' + V, 'app.js' + V, 'route.js' + V, 'js/motion.js' + V,
   'js/icons.js' + V, 'js/conditions-core.js' + V, 'js/record-core.js' + V, 'js/friends-core.js' + V, 'js/live-link.js' + V,
   'js/conditions-ui.js' + V, 'js/logbook.js' + V, 'js/record-ui.js' + V, 'js/friends-ui.js' + V, 'css/conditions.css' + V, 'css/friends.css' + V, 'css/record.css' + V, 'css/logbook.css' + V,

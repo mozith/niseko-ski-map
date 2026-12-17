@@ -493,5 +493,9 @@ SkiI18n.add('zh', {
   'Bottom of the lift': '缆车底站',
   'Top station': '缆车顶站',
   'The top of the run': '雪道起点',
+  'The way ahead is at the top.': '地图上方是前进方向。',
+  'Lift tickets': '缆车票',
+  'Lift tickets · {name}': '缆车票 · {name}',
+  'Ticket counters are placed from the resorts’ own pages, at the buildings they name. Positions are approximate.': '售票处位置依据各雪场官网所列建筑标出，位置为大致位置。',
   'Easy Way has updated. The new version opens next time.': 'Easy Way 已更新，下次打开时使用新版本。',
 });

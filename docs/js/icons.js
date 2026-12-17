@@ -118,6 +118,7 @@
     'wc': c(7.3, 5.2, 2, true) + p('M7.3 10 4.8 18.5h5l-2.5-8.5Z', ' fill="currentColor"') + p('M12 3.5v17', ' stroke-width="1.6"') +
       c(16.7, 5.2, 2, true) + rect(14.5, 9, 4.4, 10.5, 1.6, true),
     'firstaid': rect(3.5, 3.5, 17, 17, 4.5) + p('M12 8v8M8 12h8', ' stroke-width="2.6"'),
+    'ticket': p('M3.5 7.5A1.5 1.5 0 0 1 5 6h14a1.5 1.5 0 0 1 1.5 1.5v2.2a2.3 2.3 0 0 0 0 4.6v2.2A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-2.2a2.3 2.3 0 0 0 0-4.6Z') + p('M15 6.5v2.2M15 10.9v2.2M15 15.3v2.2'),
     'stay': p('M3 5.5v14M3 16h18M21 19.5V13a3 3 0 0 0-3-3h-7.5v6') + c(6.8, 11.8, 2),
     'shop': p('M5 8h14l-.9 11.2a2 2 0 0 1-2 1.8H7.9a2 2 0 0 1-2-1.8L5 8Z') + p('M9 8V7a3 3 0 0 1 6 0v1'),
     'parking': rect(3.5, 3.5, 17, 17, 4.5) + p('M9.5 17V7.5h3.3a3 3 0 0 1 0 6H9.5'),
@@ -155,14 +156,14 @@
   /* Other words people might reach for. */
   var ALIAS = {
     'toilets': 'wc', 'toilet': 'wc', 'rental': 'ski', 'lift': 'chairlift', 'restaurant': 'food', 'coffee': 'cafe', 'hotel': 'stay', 'lodge': 'home',
-    'first-aid': 'firstaid', 'patrol': 'firstaid', 'lesson': 'school', 'chevron-left': 'back', 'gear': 'settings', 'people': 'friends', 'user': 'person',
+    'first-aid': 'firstaid', 'patrol': 'firstaid', 'tickets': 'ticket', 'pass': 'ticket', 'lesson': 'school', 'chevron-left': 'back', 'gear': 'settings', 'people': 'friends', 'user': 'person',
     'target': 'locate', 'navigate': 'go', 'x': 'close', 'tick': 'check', 'alert': 'warning', 'delete': 'trash', 'pencil': 'edit', 'add': 'plus',
     'mountain': 'peak', 'book': 'logbook', 'thermometer': 'temperature', 'clear': 'sun', 'cloudy': 'cloud', 'partly-cloudy': 'cloud-sun', 'night': 'moon'
   };
 
   /* Badge colours for places on the map. None of them is a run colour, except first aid, which stays red. */
   var PIN = {
-    'food': '#d9620b', 'cafe': '#9a5b2e', 'wc': '#0e7f96', 'firstaid': '#d42a30', 'stay': '#7250c8', 'shop': '#b93d90', 'parking': '#2f55b5',
+    'food': '#d9620b', 'cafe': '#9a5b2e', 'wc': '#0e7f96', 'firstaid': '#d42a30', 'ticket': '#2f55b5', 'stay': '#7250c8', 'shop': '#b93d90', 'parking': '#2f55b5',
     'gondola': '#3a3f4b', 'chairlift': '#3a3f4b', 'home': '#1667e0', 'school': '#96690a', 'ski': '#0e7f96', 'snowboard': '#0e7f96', 'info': '#1667e0',
     'flag': '#1667e0', 'peak': '#56657a', 'tree': '#2f7d4f', 'person': '#1667e0', 'friends': '#1667e0', 'warning': '#b45f00'
   };

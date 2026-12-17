@@ -29,7 +29,7 @@
   /* Unnamed runs are called 'Connecting trail' in route.js; show that in the chosen language. */
   function trailName(n) { return n === 'Connecting trail' ? tr('Connecting trail') : n; }
   var LIST_SEP = trAs('list separator', ', ');
-  function placeName(p) { return p.kind === 'toilets' ? tr('Toilets') : p.kind === 'firstaid' ? tr(p.name) : p.name; }
+  function placeName(p) { return p.kind === 'toilets' ? tr('Toilets') : p.kind === 'firstaid' ? tr(p.name) : p.kind === 'ticket' ? tr('Lift tickets · {name}', { name: p.note }) : p.name; }
   var SUMMIT = { lat: 42.8750, lon: 140.6590 };          // top of Mt Niseko Annupuri
   var BASE = location.origin + location.pathname.replace(/[^\/]*$/, '');
   var UA = navigator.userAgent || '';
@@ -74,6 +74,12 @@
 
   function opts() { return { level: S.level, board: S.ride === 'board', closedLifts: S.blockedLifts || S.closed.lifts, closedRuns: S.closed.runs }; }
   function metres(m) { return m >= 1000 ? tr('{n} km', { n: (m / 1000).toFixed(1) }) : tr('{n} m', { n: Math.max(10, Math.round(m / 10) * 10) }); }
+  /* Distances while navigating: to 10 m close up, 50 m under 500 m, 100 m beyond, so the words don't change every second. */
+  function navMetres(m) {
+    if (m == null) return '';
+    var q = m < 100 ? 10 : m < 500 ? 50 : 100;
+    return metres(Math.round(m / q) * q);
+  }
 
   /* ------------------------------------------------------------------ live lift status
      Read from the public feed behind Niseko United's own lift-status page. It only ever says more
@@ -252,10 +258,30 @@
   map.on('error', function (e) { if (window.console) console.warn('map', e && e.error && e.error.message); });
 
   var EMPTY = { type: 'FeatureCollection', features: [] };
-  /* Charlie, 16 Dec evening: no restaurant names or pictures in Hirafu town (the village below the Ace and King
-     lifts), it was too much to look at. The huts on the mountain stay, and show once you zoom in. Search and
-     "food near me" still list everything. */
-  function inHirafuTown(lat, lon) { return lat > 42.845 && lat < 42.876 && lon > 140.696 && lon < 140.735; }
+  /* Only places that belong on a ski map (17 Dec, Charlie: "remove all of the places, ex restaurants, irrelevant to the
+     ski locations such as restaurants in Hirafu. Cafes or restaurants on the mountain can be included; don't include
+     any off the mountain except important places like bathrooms, ticketing booths"). A cafe or restaurant shows only
+     when it is on the slopes: within 150 m of a run or lift and at least 100 m above the lowest lift of its resort.
+     So the huts up the hill stay and every village and base-lodge restaurant goes, at all four resorts (16 Dec it
+     was only a box round Hirafu town). Toilets, ski patrol and ticket counters always show. Search still finds
+     any place by its name. */
+  var resortBase = null;
+  function onSlopes(lat, lon, ele) {
+    if (!S.net) return false;
+    var d = S.data;
+    if (!resortBase) {
+      resortBase = {};
+      d.lifts.forEach(function (l) { if (!(l.resort in resortBase) || l.bottomEle < resortBase[l.resort]) resortBase[l.resort] = l.bottomEle; });
+    }
+    var loc = R.locate(S.net, lat, lon);
+    if (!(Math.min(loc.runDist, loc.liftDist) <= 150)) return false;
+    var res = null, bd = Infinity;          // its resort: the one with the nearest lift station
+    d.lifts.forEach(function (l) {
+      [l.pts[0], l.pts[l.pts.length - 1]].forEach(function (q) { var dd = R.dist(lat, lon, q[0], q[1]); if (dd < bd) { bd = dd; res = l.resort; } });
+    });
+    if (ele == null) { var nn = R.nearestNode(S.net, lat, lon, 150); ele = nn ? d.graph.nodes[nn.node][2] : null; }
+    return res !== null && ele != null && ele >= resortBase[res] + 100;
+  }
   function lonlat(pts) { return pts.map(function (p) { return [p[1], p[0]]; }); }
   function zoomW(k, a, b, c, d) {
     return ['interpolate', ['linear'], ['zoom'], 11, ['*', k, a], 13, ['*', k, b], 15, ['*', k, c], 17, ['*', k, d]];
@@ -305,7 +331,7 @@
       }) });
       var mine = {};
       S.data.places.forEach(function (p) { mine[norm(p.name)] = 1; });
-      map.getSource('pois').setData({ type: 'FeatureCollection', features: sc.pois.filter(function (p) { return !(p.k === 'food' && (mine[norm(p.n)] || inHirafuTown(p.p[1], p.p[0]))); }).map(function (p) {
+      map.getSource('pois').setData({ type: 'FeatureCollection', features: sc.pois.filter(function (p) { return !(p.k === 'food' && (mine[norm(p.n)] || !onSlopes(p.p[1], p.p[0], null))); }).map(function (p) {
         return { type: 'Feature', properties: { kind: p.k, name: clean(p.n) }, geometry: { type: 'Point', coordinates: p.p } };
       }) });
       // street-block names ("Niseko-Hirafu-1-jo 3-chome") mean nothing on skis
@@ -330,8 +356,12 @@
     map.addLayer({ id: 'shade-top', type: 'hillshade', source: 'dem-shade', layout: { visibility: 'none' },
       paint: { 'hillshade-exaggeration': 0.3, 'hillshade-shadow-color': '#4d483c', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#7d786a' } });
 
+    // Scenery is cut into map tiles only down to zoom 14 (buildings 15) and simply enlarged beyond that: the same look
+    // close up, less work each time you zoom in (17 Dec: a pinch zoom over Hirafu town, computer slowed 10 times, had
+    // 0 slow frames in 8 tries this way against 7 in 6 before). Runs, lifts, the route and you keep full detail.
+    var DETAIL = { roads: 14, areas: 14, forest: 14, water: 14, streams: 14, buildings: 15, pois: 14, towns: 14, peaks: 14 };
     ['roads', 'areas', 'acc', 'route', 'runs', 'lifts', 'liftpts', 'places', 'resorts', 'forest', 'water', 'streams', 'buildings', 'pois', 'towns', 'peaks'].forEach(function (id) {
-      map.addSource(id, { type: 'geojson', data: EMPTY });
+      map.addSource(id, DETAIL[id] ? { type: 'geojson', data: EMPTY, maxzoom: DETAIL[id] } : { type: 'geojson', data: EMPTY });
     });
 
     var SCENE_OFF = { visibility: 'none' };
@@ -423,7 +453,7 @@
       layout: { 'icon-image': 'peak', 'icon-size': 0.9, 'icon-allow-overlap': true, 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 12.5, 'text-anchor': 'top', 'text-offset': [0, 0.7], 'text-optional': true },
       paint: { 'text-color': '#1c1b19', 'text-halo-color': '#ffffff', 'text-halo-width': 2.2 } });
     map.addLayer({ id: 'places-dot', type: 'circle', source: 'places', minzoom: 14.2,
-      paint: { 'circle-radius': 4.2, 'circle-color': ['match', ['get', 'kind'], 'toilets', '#1f6fe0', 'firstaid', '#e5343a', '#b45309'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.8,
+      paint: { 'circle-radius': 4.2, 'circle-color': ['match', ['get', 'kind'], 'toilets', '#1f6fe0', 'firstaid', '#e5343a', 'ticket', '#2f55b5', '#b45309'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.8,
         'circle-opacity': 1, 'circle-stroke-opacity': 1 } });
     map.addLayer({ id: 'places-label', type: 'symbol', source: 'places', minzoom: 15.5,
       layout: { 'text-field': ['get', 'label'], 'text-font': font, 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.55], 'text-max-width': 8, 'text-optional': true },
@@ -439,8 +469,8 @@
     map.getSource('roads').setData({ type: 'FeatureCollection', features: d.roads.map(function (r) {
       return { type: 'Feature', properties: { major: r.major ? 1 : 0 }, geometry: { type: 'LineString', coordinates: lonlat(r.pts) } };
     }) });
-    map.getSource('places').setData({ type: 'FeatureCollection', features: d.places.filter(function (p) { return (p.kind === 'food' && !(inHirafuTown(p.lat, p.lon) && !(p.ele > 345))) || p.kind === 'toilets' || p.kind === 'firstaid'; }).map(function (p) {
-      return { type: 'Feature', properties: { kind: p.kind, label: p.kind === 'toilets' ? tr('WC') : p.kind === 'firstaid' ? tr('Ski patrol') : clean(p.name) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
+    map.getSource('places').setData({ type: 'FeatureCollection', features: d.places.filter(function (p) { return (p.kind === 'food' && onSlopes(p.lat, p.lon, p.ele)) || p.kind === 'toilets' || p.kind === 'firstaid' || p.kind === 'ticket'; }).map(function (p) {
+      return { type: 'Feature', properties: { kind: p.kind, label: p.kind === 'toilets' ? tr('WC') : p.kind === 'firstaid' ? tr('Ski patrol') : p.kind === 'ticket' ? tr('Lift tickets') : clean(p.name) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } };
     }) });
     var resorts = {};
     d.lifts.forEach(function (l) {
@@ -518,7 +548,7 @@
     map.setPaintProperty('buildings', 'fill-extrusion-color', '#d3d9df');
     map.setPaintProperty('buildings', 'fill-extrusion-opacity', 0.92);
     map.setPaintProperty('areas-snow', 'fill-opacity', 0.92);
-    map.addSource('contours', { type: 'geojson', data: EMPTY });
+    map.addSource('contours', { type: 'geojson', data: EMPTY, maxzoom: 14 });
     map.addLayer({ id: 'contours', type: 'line', source: 'contours', layout: { visibility: 'none' },
       paint: { 'line-color': '#9fbcc0', 'line-opacity': 0.75,
         'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['==', ['get', 'main'], 1], 0.7, 0.3], 14, ['case', ['==', ['get', 'main'], 1], 1.2, 0.6], 17, ['case', ['==', ['get', 'main'], 1], 1.8, 1]] } }, 'roads-case');
@@ -535,7 +565,7 @@
   /* Facility pictograms on the map, once the icon set has loaded. Until then the plain dots stay. */
   function mapIcons() {
     if (!window.SkiIcons || !SkiIcons.image || map.getLayer('places-icon')) return;
-    var want = [['food', '#20232a'], ['wc', '#20232a'], ['firstaid', '#e5343a'], ['gondola', LIFT_COLOR], ['chairlift', LIFT_COLOR]];
+    var want = [['food', '#20232a'], ['wc', '#20232a'], ['firstaid', '#e5343a'], ['ticket', '#2f55b5'], ['gondola', LIFT_COLOR], ['chairlift', LIFT_COLOR]];
     Promise.all(want.map(function (w) { return SkiIcons.image(w[0], { size: 44, bg: w[1], fg: '#ffffff' }); })).then(function (imgs) {
       imgs.forEach(function (img, i) { if (!map.hasImage('pin-' + want[i][0])) map.addImage('pin-' + want[i][0], img, { pixelRatio: 2 }); });
       // which kind of lift each line is: a gondola cabin or a chair, a few times along the line (16 Dec)
@@ -544,10 +574,10 @@
           'icon-size': ['interpolate', ['linear'], ['zoom'], 12.4, 0.36, 16, 0.55], 'icon-rotation-alignment': 'viewport', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
         paint: { 'icon-opacity': ['case', ['==', ['get', 'closed'], 1], 0.5, 1] } }, 'lifts-label');
       map.addLayer({ id: 'places-icon', type: 'symbol', source: 'places', minzoom: 12.6,
-        layout: { 'icon-image': ['match', ['get', 'kind'], 'toilets', 'pin-wc', 'firstaid', 'pin-firstaid', 'pin-food'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 16, 0.6], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+        layout: { 'icon-image': ['match', ['get', 'kind'], 'toilets', 'pin-wc', 'firstaid', 'pin-firstaid', 'ticket', 'pin-ticket', 'pin-food'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 16, 0.6], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
         paint: { 'icon-opacity': ['step', ['zoom'], 0, 13.6, ['case', ['==', ['get', 'kind'], 'food'], 0, 1], 14.5, 1] } }, 'places-label');   // food huts from zoom 14.5
       show('places-dot', false);
-      map.setLayoutProperty('places-label', 'text-field', ['case', ['==', ['get', 'kind'], 'food'], ['get', 'label'], '']);
+      map.setLayoutProperty('places-label', 'text-field', ['match', ['get', 'kind'], ['food', 'ticket'], ['get', 'label'], '']);
       map.setLayoutProperty('places-label', 'text-offset', [0, 0.9]);
     }).catch(function () { /* dots are fine */ });
   }
@@ -585,7 +615,8 @@
     $('btn-view').textContent = S.tilt ? '2D' : '3D';
     try { map.setTerrain(S.tilt ? { source: 'dem', exaggeration: 1.25 } : null); } catch (e) { /* older phones: stay flat */ }
     var c = map.getCenter();
-    var bearing = S.follow === 'compass' && S.heading !== null ? S.heading : summitBearing(c.lat, c.lng);
+    var nb = navBearing();
+    var bearing = nb !== null && S.follow ? nb : !navigating() && S.follow === 'compass' && S.heading !== null ? S.heading : summitBearing(c.lat, c.lng);
     var cam = { pitch: S.tilt ? 50 : 0, bearing: bearing, duration: instant ? 0 : 420 };
     map.easeTo(cam);
   }
@@ -599,6 +630,7 @@
   /* Steadier dot and compass (js/motion.js, 16 Dec): every GPS reading is smoothed, the dot sits on the cable while
      you ride a lift, the run name holds through a wobble, and the dot, arrow and map move every screen frame. */
   var MO = window.SkiMotion, smoother = new MO.Smoother(), runHold = new MO.RunHold(), headingF = new MO.Heading(), liftLock = null;
+  var wayUp = new MO.WayUp();      // while navigating: the way ahead at the top of the map (17 Dec)
   var shown = null, tween = null, anim = 0, userTouch = false, camBusyUntil = 0, hasHeadingCls = null, lastCalTip = 0, lookAgain = 0;
   var pins = {};
   function pin(kind, lat, lon) {
@@ -617,6 +649,24 @@
     return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [pts] } };
   }
 
+  /* While navigating, the top of the map points the way you are going (17 Dec, Charlie: "stop auto rotating the
+     navigation, set me in the direction where I'm supposed to be going, like Google Maps"). The direction comes from
+     the route, never the compass: turning the phone turns only the cone on your dot. null when not navigating. */
+  function navigating() { return !!(S.route && !S.route.preview); }
+  function navBearing() {
+    if (!navigating()) return null;
+    if (S.northUp) return 0;
+    return S.route.view != null ? S.route.view : null;
+  }
+  /* The whole way at a glance: the start at the bottom of the screen, the far end at the top. */
+  function routeBearing() {
+    var c = S.route && S.route.coords;
+    if (S.northUp) return 0;
+    if (!c || c.length < 2) return map.getBearing();
+    var far = c[0], fd = -1;
+    c.forEach(function (p) { var d = R.dist(c[0][1], c[0][0], p[1], p[0]); if (d > fd) { fd = d; far = p; } });
+    return fd > 30 ? R.bearing(c[0][1], c[0][0], far[1], far[0]) : map.getBearing();
+  }
   function setFollow(mode) {
     if (S.follow !== mode) cameraFix = null;
     S.follow = mode;
@@ -630,7 +680,9 @@
     if (!d) return;
     var cam = { center: [d.lon, d.lat], duration: 600, offset: visibleOffset() };
     if (zoomIn && map.getZoom() < 14.8) cam.zoom = 15.3;
-    if (S.follow === 'compass' && headingF.shown !== null) cam.bearing = headingF.shown;
+    var nb = navBearing();
+    if (navigating()) { if (nb !== null) cam.bearing = nb; }
+    else if (S.follow === 'compass' && headingF.shown !== null) cam.bearing = headingF.shown;
     else if (S.tilt) cam.bearing = summitBearing(d.lat, d.lon);
     cameraFix = S.pos;
     camBusyUntil = performance.now() + 650;
@@ -741,13 +793,21 @@
     var has = h !== null && h !== undefined;
     if (has !== hasHeadingCls) { meEl.classList.toggle('has-heading', has); hasHeadingCls = has; }
     if (has && meOn && (markerHeading === null || Math.abs(MO.angDiff(markerHeading, h)) > 0.3)) { me.setRotation(h); markerHeading = h; }
+    // while another camera move plays out (a tap on locate or north), keep the frames coming so the map carries on
+    // from where it ends, instead of waiting for the next GPS reading
+    if (S.follow && shown && !userTouch && now <= camBusyUntil) more = true;
     if (S.follow && shown && !userTouch && now > camBusyUntil) {
       var off = visibleOffset(), pt = map.project([shown.lon, shown.lat]), cv = map.getCanvas();
       var wantX = cv.clientWidth / 2 + off[0], wantY = cv.clientHeight / 2 + off[1];
-      var turn = S.follow === 'compass' && has && Math.abs(MO.angDiff(map.getBearing(), h)) > 0.4;
-      if (turn || Math.abs(pt.x - wantX) > 0.5 || Math.abs(pt.y - wantY) > 0.5) {
+      var nb = navBearing(), bear = null;
+      if (nb !== null) {
+        var g = wayUp.step(map.getBearing(), nb, now);
+        if (Math.abs(MO.angDiff(map.getBearing(), g.b)) > 0.01) bear = g.b;
+        if (!g.settled) more = true;
+      } else if (!navigating() && S.follow === 'compass' && has && Math.abs(MO.angDiff(map.getBearing(), h)) > 0.4) bear = h;
+      if (bear !== null || Math.abs(pt.x - wantX) > 0.5 || Math.abs(pt.y - wantY) > 0.5) {
         var cam = { center: [shown.lon, shown.lat], offset: off, duration: 0 };
-        if (S.follow === 'compass' && has) cam.bearing = h;
+        if (bear !== null) cam.bearing = bear;
         map.easeTo(cam);
         cameraFix = S.pos;
       }
@@ -1002,10 +1062,10 @@
     setFollow(false);
     var b = new maplibregl.LngLatBounds(S.route.coords[0], S.route.coords[0]);
     S.route.coords.forEach(function (c) { b.extend(c); });
-    var c = b.getCenter(), h = ($('sheet').offsetHeight || 200) + $('tabs').offsetHeight, wide = window.innerWidth >= 760;
+    var h = ($('sheet').offsetHeight || 200) + $('tabs').offsetHeight, wide = window.innerWidth >= 760;
     map.fitBounds(b, {
       padding: { top: 110, left: wide ? 460 : 44, right: 44, bottom: wide ? 44 : h + 30 }, maxZoom: 16, duration: 700,
-      bearing: S.tilt ? summitBearing(c.lat, c.lng) : 0, pitch: S.tilt ? 45 : 0
+      bearing: routeBearing(), pitch: S.tilt ? 45 : 0
     });
   }
 
@@ -1023,6 +1083,8 @@
   function startRoute(r, quiet) {
     S.route = r;
     S.offCount = 0;
+    wayUp.reset(); S.northUp = false;
+    if (S.follow === 'compass') setFollow('fixed');
     pin('info', null);
     drawRoute();
     S.small = false;
@@ -1158,10 +1220,13 @@
         return;
       }
     } else S.offCount = 0;
-    if (pr.step !== S.route.step || pr.left !== S.route.left) {
-      S.route.step = pr.step; S.route.left = pr.left;
+    if (wayUp.push(pr.ahead)) { S.route.view = wayUp.target; kick(); }
+    // the panel only changes when what it says changes (a distance shown to the nearest 10, 50 or 100 m)
+    var said = navMetres(pr.left);
+    if (pr.step !== S.route.step || said !== S.route.said) {
+      S.route.step = pr.step; S.route.left = pr.left; S.route.said = said;
       if (S.view === 'route') showRoute(); else if (S.view === 'idle' && S.tab === 'map') rerender();
-    }
+    } else S.route.left = pr.left;
   }
 
   /* ------------------------------------------------------------------ the sheet */
@@ -1376,12 +1441,29 @@
     });
     while (parent.childNodes.length > next.childNodes.length) parent.lastChild.remove();
   }
+  /* Show the same panel again without rebuilding it: only what changed is touched, so nothing flickers or jumps and
+     the phone does a fraction of the work (17 Dec: while navigating, the whole panel was rebuilt once a second). */
+  function coreKey(n) {
+    return n.nodeType === 1 ? n.tagName + ':' + (n.id || n.getAttribute('data-act') || n.getAttribute('data-tile') || n.getAttribute('data-more') || '') : '#' + n.nodeType;
+  }
+  function samePanel(view) { return S.view === view && sheetKey === S.tab + ':' + view && !sheetDrag; }
+  function patchSheet(fill) {
+    var next = document.createElement('div');
+    if (typeof fill === 'string') next.innerHTML = fill; else fill(next);
+    patchSheetChildren($('sheet-body'), next, coreKey);
+  }
   /* Show the current tab's own content. */
   function showIdle() {
     S.pick = null;                 // leaving the place chooser, however it happens
     var t = tabs.filter(function (x) { return x.id === S.tab; })[0] || tabs[0];
     document.body.setAttribute('data-tab', t ? t.id : 'map');
     if (t && t.id === 'go' && S.route) { showRoute(); return; }
+    // the app's own tabs fill their panel with plain markup (buttons answer through the panel's one tap handler),
+    // so the same tab shown again can be patched; feature tabs that wire up their own buttons are drawn afresh
+    if (t && t.patch && samePanel('idle')) {
+      try { patchSheet(t.render); } catch (e) { if (window.console) console.error(e); }
+      return;
+    }
     var body = sheet('', 'idle');
     if (!t) return;
     try { t.render(body); } catch (e) { body.innerHTML = '<p class="sub">' + tr('This part did not load. Try again in a moment.') + '</p>'; if (window.console) console.error(e); }
@@ -1449,7 +1531,7 @@
       items.push({ kind: 'run', name: r.name, sub: resName(r.resort), diff: r.diff, run: r, lat: mid[0], lon: mid[1], key: norm(r.name + r.resort) });
     });
     d.places.forEach(function (p, i) {
-      items.push({ kind: p.kind, name: placeName(p), sub: p.kind === 'toilets' ? tr('WC') : p.kind === 'firstaid' ? tr('Ski patrol') : tr('Food'), place: i, lat: p.lat, lon: p.lon, key: norm(p.name + p.kind) });
+      items.push({ kind: p.kind, name: placeName(p), sub: p.kind === 'toilets' ? tr('WC') : p.kind === 'firstaid' ? tr('Ski patrol') : p.kind === 'ticket' ? tr('Lift tickets') : tr('Food'), place: i, lat: p.lat, lon: p.lon, key: norm(p.name + p.kind + (p.note || '')) });
     });
     ((S.scene && S.scene.pois) || []).forEach(function (p) {
       items.push({ kind: p.k, name: p.n, sub: p.k === 'stay' ? tr('Place to stay') : p.k === 'food' ? tr('Food') : tr('Shop'), lat: p.p[1], lon: p.p[0], key: norm(p.n) });
@@ -1479,7 +1561,7 @@
     if (!rows.length) return '<div class="k-empty"><b>' + tr('Nothing found') + '</b><p>' + tr('Try part of a name, like “fam” for Family.') + '</p></div>';
     S.hits = rows;
     return rows.map(function (it, n) {
-      var lead = it.kind === 'run' ? '<i class="sw d' + it.diff + '"></i>' : it.kind === 'lift' || it.kind === 'top' ? '<i class="sw lift"></i>' : '<span class="k-row-icon">' + icon(it.kind === 'toilets' ? 'wc' : it.kind === 'firstaid' ? 'firstaid' : it.kind === 'stay' ? 'stay' : it.kind === 'shop' ? 'shop' : 'food', 20) + '</span>';
+      var lead = it.kind === 'run' ? '<i class="sw d' + it.diff + '"></i>' : it.kind === 'lift' || it.kind === 'top' ? '<i class="sw lift"></i>' : '<span class="k-row-icon">' + icon(it.kind === 'toilets' ? 'wc' : it.kind === 'firstaid' ? 'firstaid' : it.kind === 'ticket' ? 'ticket' : it.kind === 'stay' ? 'stay' : it.kind === 'shop' ? 'shop' : 'food', 20) + '</span>';
       var sub = it.sub;
       if (it.kind === 'run') sub = runWord(it.diff) + ' · ' + it.sub;
       if (it.kind === 'lift') { var st = S.data.lifts[it.i]._state; sub = (S.pick ? tr('Bottom of the lift') + ' · ' : st && st.text ? st.text + ' · ' : tr('Lift') + ' · ') + it.sub; }
@@ -1651,16 +1733,17 @@
       return out;
     },
     test: { pos: function (p) { setPos(Object.assign({ acc: 5, source: 'gps', t: Date.now(), alt: null, speed: null }, p)); },
-      dot: function () { return shown ? { lat: shown.lat, lon: shown.lon, heading: markerHeading, moving: !!tween } : null; } }
+      dot: function () { return shown ? { lat: shown.lat, lon: shown.lon, heading: markerHeading, moving: !!tween } : null; },
+      way: function () { return { turns: wayUp.turns, track: wayUp.track, target: wayUp.target, view: S.route ? S.route.view : null }; } }
   };
   Object.defineProperty(Ski, 'pos', { get: function () { return S.pos; } });
   setInterval(function () { if (document.visibilityState !== 'hidden') emit('tick', Date.now()); }, 1000);
 
-  addTab({ id: 'map', label: tr('Map'), icon: 'map', order: 10, render: renderMapTab });
-  addTab({ id: 'go', label: tr('Go'), icon: 'go', order: 20, render: renderGoTab });
+  addTab({ id: 'map', label: tr('Map'), icon: 'map', order: 10, render: renderMapTab, patch: true });
+  addTab({ id: 'go', label: tr('Go'), icon: 'go', order: 20, render: renderGoTab, patch: true });
   addTab({ id: 'record', label: tr('Record'), icon: 'record', order: 30, render: placeholder('Record your day') });
   addTab({ id: 'friends', label: tr('Friends'), icon: 'friends', order: 40, render: placeholder('Family on the map') });
-  addTab({ id: 'more', label: tr('More'), icon: 'more', order: 50, render: renderMoreTab });
+  addTab({ id: 'more', label: tr('More'), icon: 'more', order: 50, render: renderMoreTab, patch: true });
   upsert(tiles, { id: 'go', label: tr('Easy way'), icon: 'go', order: 10, tone: 'primary', run: function () { setTab('go'); } });
   upsert(tiles, { id: 'lifts', label: trAs('Lifts (lift status board)', 'Lifts'), icon: 'gondola', order: 20, run: function () { showLifts(); } });
   upsert(tiles, { id: 'food', label: tr('Food'), icon: 'food', order: 40, run: function () { showNearby('food'); } });
@@ -1720,7 +1803,7 @@
     var hasIn = S.pos && r.left != null && cur.kind !== 'up' && cur.kind !== 'down';
     // one whole sentence per case, with or without 'In 120 m, ' in front
     function say(rest, vars) {
-      vars.dist = metres(r.left);
+      vars.dist = navMetres(r.left);
       return tr(hasIn ? 'In {dist}, ' + rest : rest.charAt(0).toUpperCase() + rest.slice(1), vars);
     }
     if (cur.kind === 'up' || cur.kind === 'down') {
@@ -1760,7 +1843,7 @@
     plan.steps.forEach(function (s, i) {
       if (S.small && (i < r.step || i > r.step + 1)) return;
       var x = stepText(s), cls = (i === r.step && S.pos ? 'now' : i < r.step ? 'done' : '') + (s.above ? ' above' : '');
-      var left = i === r.step && S.pos && r.left != null && s.kind !== 'up' && s.kind !== 'down' ? tr('{dist} left', { dist: metres(r.left) }) : x.m;
+      var left = i === r.step && S.pos && r.left != null && s.kind !== 'up' && s.kind !== 'down' ? tr('{dist} left', { dist: navMetres(r.left) }) : x.m;
       var kc = s.above ? ROUTE_ABOVE : s.kind === 'up' || s.kind === 'down' ? ROUTE_LIFT : s.kind === 'walk' ? ROUTE_WALK : ROUTE_SKI;
       list += '<li class="' + cls + '"><span class="n" style="background:' + kc + '">' + (i + 1) + '</span><span class="t">' + x.t + '</span><span class="m">' + left + '</span></li>';
     });
@@ -1775,6 +1858,7 @@
       '<ol class="steps">' + list + '</ol>' +
       '<div class="btns" style="margin-top:8px"><button class="big ghost" data-act="toggle-small" type="button">' + (S.small ? tr('Show all steps') : tr('Show less')) + '</button>' +
       '<button class="big ghost" data-act="fit" type="button">' + tr('See whole way') + '</button></div>';
+    if (samePanel('route')) { patchSheet(html); return; }
     var keep = $('sheet-body').scrollTop;
     sheet(html, 'route');
     $('sheet-body').scrollTop = keep;
@@ -2054,6 +2138,7 @@
     startCompass();
     if (S.pos && S.pos.source === 'pretend' && S.practice) { setFollow('fixed'); centerOnMe(true); return; }
     if (!S.pos) { startGPS(true); setFollow('fixed'); toast(tr('Finding you…')); return; }
+    if (navigating()) { if (!S.follow) toast(tr(S.northUp ? 'North is at the top.' : 'The way ahead is at the top.')); setFollow('fixed'); centerOnMe(true); return; }
     if (S.follow === 'fixed' && S.heading !== null) { setFollow('compass'); toast(tr('The map now turns with you.')); }
     else {
       if (S.follow === 'fixed') toast(tr(S.compassNo ? 'The phone said no to the compass. Close Easy Way fully, open it again and choose Allow.'
@@ -2224,6 +2309,14 @@
   $('btn-compass').addEventListener('click', function () {
     var off = Math.abs(((map.getBearing() + 540) % 360) - 180), c = map.getCenter(), north = off < 5;
     if (S.follow === 'compass') setFollow('fixed');
+    if (navigating()) {
+      S.northUp = !north;
+      var want = north ? (S.route.view != null ? S.route.view : routeBearing()) : 0;
+      camBusyUntil = performance.now() + 540;
+      map.easeTo({ bearing: want, duration: 500 });
+      toast(north ? tr('The way ahead is at the top.') : tr('North is at the top.'));
+      return;
+    }
     map.easeTo({ bearing: north ? summitBearing(c.lat, c.lng) : 0, duration: 500 });
     toast(north ? tr('Uphill is at the top.') : tr('North is at the top.'));
   });
@@ -2244,7 +2337,11 @@
   map.on('touchstart', function () { userTouch = true; });
   map.on('touchend', function () { userTouch = false; kick(); });
   map.on('touchcancel', function () { userTouch = false; });
-  map.on('rotatestart', function (e) { if (e.originalEvent && S.follow === 'compass') setFollow('fixed'); });
+  map.on('rotatestart', function (e) {
+    if (!e.originalEvent) return;
+    if (navigating() && S.follow) setFollow(false);
+    else if (S.follow === 'compass') setFollow('fixed');
+  });
   map.on('click', function (e) {
     if (!S.net) return;
     var lat = e.lngLat.lat, lon = e.lngLat.lng, loc = R.locate(S.net, lat, lon);
@@ -2300,6 +2397,13 @@
     [['Ace Quad Lift #3', tr('{name} station', { name: 'Ace Quad Lift #3' })], ['Hanazono Quad #3', tr('{name} station', { name: 'Hanazono Lift #3' })], ['Hanazono Hooded Lift #1', tr('{name} base', { name: 'Hanazono 308' })]].forEach(function (x) {
       var l = S.data.lifts.filter(function (y) { return y.name === x[0]; })[0];
       if (l) S.data.places.push({ kind: 'firstaid', name: 'Ski patrol', note: x[1], lat: l.pts[0][0], lon: l.pts[0][1], ele: l.bottomEle });
+    });
+    // lift ticket counters (17 Dec), at the buildings the resorts' own pages name; where the map data has the
+    // building, its middle, otherwise the bottom station of the lift it serves
+    [['.Base (Grand Hirafu)', 42.862048, 140.698370, 312], ['Mountain Center (Grand Hirafu)', 42.864167, 140.701393, 300],
+      ['Ace Family lift (Grand Hirafu)', 42.858556, 140.702205, 259], ['Hanazono 308', 42.893133, 140.699994, 303],
+      ['Annupuri gondola station', 42.847593, 140.647960, 404], ['Niseko Gondola base (Niseko Village)', 42.846955, 140.684204, 295]].forEach(function (x) {
+      S.data.places.push({ kind: 'ticket', name: 'Lift tickets', note: x[0], lat: x[1], lon: x[2], ele: x[3] });
     });
     buildNodeDiff();
     recheck();

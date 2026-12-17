@@ -14,7 +14,16 @@
                                                           time until the map is up   pass under 3 s
                                                           opens where you last were  pass zoomed in on you
 
-   node tools/smooth.js [--docs path/to/docs] [--throttle 4] [--only smooth|weak]
+     N  navigating from the King Gondola top to the Ace Family lift (17 Dec):
+          the phone turns a quarter turn:                 how far the map turns      pass under 3 degrees
+          skiing the way at 7 m/s for 30 s:               way ahead at the top       pass typically within 20 degrees
+                                                          times the map turned       pass 8 or fewer
+                                                          whole-panel rebuilds       pass 3 or fewer (Go), 2 (Map, Record)
+                                                          slow frames                pass under 3
+
+     Z  a pinch zoom in and out over Hirafu town and a pan, CPU slowed 10 times: slow frames in 3 tries  pass 2 or fewer (v19: 4)
+
+   node tools/smooth.js [--docs path/to/docs] [--throttle 4] [--only smooth|nav|zoom|weak]
    Exit code 1 when anything misses its pass mark. A lab is not an iPhone: Safari's own quirks need the phone. */
 const path = require('path');
 const lib = require('./e2e-lib.js');
@@ -28,9 +37,11 @@ const FAMILY = { lat: 42.860849, lon: 140.697027 };
 
 const PROBE = `window.__P = (function () {
   var P = {};
-  function reset() { P.renders = 0; P.frames = 0; P.slow = 0; P.sheetMoves = 0; P.topMoves = 0; P.max = 0; P.dotY = []; P.t0 = performance.now(); }
+  function reset() { P.renders = 0; P.frames = 0; P.slow = 0; P.sheetMoves = 0; P.topMoves = 0; P.max = 0; P.dotY = []; P.rebuilds = 0; P.t0 = performance.now(); }
   reset();
   __map.on('render', function () { P.renders++; });
+  // a whole-panel rebuild replaces the panel's own children (body.innerHTML = ...); a patch changes text deeper down
+  new MutationObserver(function (list) { list.forEach(function (m) { if (m.removedNodes.length > 2) P.rebuilds++; }); }).observe(document.getElementById('sheet-body'), { childList: true });
   var last = performance.now(), sTop = null, tBot = null;
   (function f(now) {
     var d = now - last; last = now; P.frames++; if (d > 34) P.slow++; if (d > P.max) P.max = d;
@@ -46,7 +57,7 @@ const PROBE = `window.__P = (function () {
   P.read = function () {
     var s = (performance.now() - P.t0) / 1000, ys = P.dotY.slice(10);
     return { renders_s: +(P.renders / s).toFixed(1), fps: +(P.frames / s).toFixed(1), slow: P.slow, maxMs: Math.round(P.max),
-      sheetMoves: P.sheetMoves, topMoves: P.topMoves, dotYspread: ys.length ? Math.round(Math.max.apply(null, ys) - Math.min.apply(null, ys)) : null };
+      sheetMoves: P.sheetMoves, topMoves: P.topMoves, rebuilds: P.rebuilds, dotYspread: ys.length ? Math.round(Math.max.apply(null, ys) - Math.min.apply(null, ys)) : null };
   };
   return P;
 })(), true`;
@@ -173,6 +184,111 @@ async function smooth(chrome) {
   return out;
 }
 
+/* N: navigating (17 Dec, Charlie: "stop auto rotating the navigation, it should set me in the direction I'm supposed
+   to be going, like Google Maps", and "still a bit laggy"). From the top of the King Gondola to the Ace Family lift. */
+const AHEAD = `window.__ahead = function () { var c = __ski.route && __ski.route.coords, d = Ski.test.dot(); if (!c || !d) return null;
+  var M = 110540, k = Math.cos(d.lat * Math.PI / 180) * 111320, bi = 0, bd = 1e9;
+  for (var i = 0; i < c.length; i++) { var dd = Math.hypot((c[i][1] - d.lat) * M, (c[i][0] - d.lon) * k); if (dd < bd) { bd = dd; bi = i; } }
+  var acc = 0, j = bi; while (j + 1 < c.length && acc < 160) { acc += Math.hypot((c[j + 1][1] - c[j][1]) * M, (c[j + 1][0] - c[j][0]) * k); j++; }
+  var t = c[j]; return (Math.atan2((t[0] - d.lon) * k, (t[1] - d.lat) * M) * 180 / Math.PI + 360) % 360; };
+  window.__off = function (a, b) { return Math.abs(((a - b) % 360 + 540) % 360 - 180); };
+  // a turn is the map moving round, until it has held still for 0.6 s
+  window.__turns = 0; window.__err = []; (function () { var last = __map.getBearing(), moving = false, still = 0;
+    (function f() { var b = __map.getBearing(), d = __off(b, last); last = b;
+      if (d > 0.01) { if (!moving) __turns++; moving = true; still = 0; } else if (++still > 36) moving = false; requestAnimationFrame(f); })(); })(); true`;
+
+async function nav(chrome) {
+  const srv = await lib.startServer(DOCS);
+  const out = {};
+  const res = await lib.runScenario(chrome, { name: 'nav', timeout: 300000, run: async (t) => {
+    await t.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
+    await t.geo.grant();
+    await t.geo.set(FAMILY.lat, FAMILY.lon, { accuracy: 9 });
+    await t.goto('');
+    await t.tap('#btn-browse');
+    await t.ready(60000);
+    await t.js(PROBE, 'probe');
+    await t.js(FEED, 'fake phone');
+    await t.js("DeviceOrientationEvent.requestPermission = function () { return Promise.resolve('granted'); }; true");
+    const top = await t.js(`(function () { var l = __ski.data.lifts.filter(function (x) { return x.name === 'King Gondola'; })[0]; return l.pts[l.pts.length - 1]; })()`);
+    await t.js(`__F.still(${top[0]}, ${top[1]}); true`);
+    await t.waitFor(`!!__ski.pos && Math.hypot(__ski.pos.lat - ${top[0]}, __ski.pos.lon - ${top[1]}) < 0.0005`, 'standing at the top of the King Gondola', 10000);
+    out.planned = await t.js(`(function () { var L = __ski.data.lifts, i = L.map(function (x) { return x.name; }).indexOf('Ace Family Quad #1'); return Ski.goTo({ name: L[i].name, nodes: [L[i].b], lift: i }); })()`);
+    await t.waitFor(`!!(__ski.route && __ski.route.coords) && !__map.isMoving()`, 'the way drawn', 8000);
+    await t.wait(1200);
+    out.overviewBearing = await t.js('Math.round(__map.getBearing())');
+    await t.js('__F.compass(true); true');
+    await t.tap('#btn-locate');                              // follow me
+    await t.wait(1500);
+    await t.tap('#btn-locate');                              // second press (until 17 Dec: the map turned with the phone)
+    await t.wait(2500);
+    out.followMode = await t.js('__ski.follow');
+    await t.js(AHEAD, 'way-ahead meter');
+    const b0 = await t.js('__map.getBearing()');
+    await t.js('__F.turn(90); true');
+    await t.wait(2500);
+    out.N1 = +(await t.js(`__off(__map.getBearing(), ${b0})`)).toFixed(1);
+    const line = await t.js(`__ski.route.coords.map(function (c) { return [c[1], c[0]]; })`);
+    await t.js(`__F.move(${JSON.stringify(line)}, 7); true`);
+    await t.wait(3000);
+    out.way0 = await t.js('Ski.test.way ? Ski.test.way().turns : null');
+    await t.js(`__P.reset(); window.__turns = 0; window.__err = []; window.__errT = setInterval(function () { var a = __ahead(); if (a != null && !__map.isMoving()) __err.push(__off(__map.getBearing(), a)); }, 250); true`);
+    await t.wait(30000);
+    out.go = await t.js('__P.read()');
+    out.turns = await t.js('__turns');
+    out.way1 = await t.js('Ski.test.way ? Ski.test.way().turns : null');
+    out.err = await t.js(`(function () { clearInterval(__errT); var e = __err.slice().sort(function (a, b) { return a - b; }); return { mean: Math.round(e.reduce(function (a, b) { return a + b; }, 0) / (e.length || 1)), p90: Math.round(e[Math.floor(e.length * 0.9)] || 0), n: e.length }; })()`);
+    await t.shot('nav-go');
+    await t.tap('#tabs [data-tab="map"]');
+    await t.wait(2000);
+    await t.js('__P.reset(); true'); await t.wait(15000);
+    out.map = await t.js('__P.read()');
+    await t.tap('#tabs [data-tab="record"]');
+    await t.wait(2000);
+    await t.js('__P.reset(); true'); await t.wait(15000);
+    out.record = await t.js('__P.read()');
+    await t.js('__F.stop(); true');
+  } }, { base: srv.base, shots: SHOTS, docs: DOCS, allow: ['cyberjapandata', 'openstreetmap', 'yukiyama', 'open-meteo'], verbose: false });
+  await srv.close();
+  if (!res.ok) { judge('N', 'navigation scenario ran: ' + res.failure + ' @ ' + res.step, 'failed', false); return out; }
+  judge('N1', 'navigating, the phone turns a quarter turn: the map turns by', out.N1, out.N1 < 3, 'degrees');
+  judge('N2', 'skiing the way: the way ahead is at the top, typically off by', out.err.mean + ' (9 in 10 within ' + out.err.p90 + ')', out.err.mean < 20 && out.err.p90 < 40, 'degrees');
+  judge('N3', 'skiing the way: times the map turned in 30 s', out.turns, out.turns <= 8);
+  judge('N4', 'skiing the way, Go tab: whole-panel rebuilds in 30 s', out.go.rebuilds, out.go.rebuilds <= 3);
+  judge('N5', 'skiing, Map and Record tabs: whole-panel rebuilds in 15 s each', out.map.rebuilds + ' / ' + out.record.rebuilds, out.map.rebuilds <= 2 && out.record.rebuilds <= 2);
+  judge('N6', 'skiing the way: slow frames in 30 s / map redraws a second', out.go.slow + ' / ' + out.go.renders_s, out.go.slow < 3);
+  return out;
+}
+
+/* Z: a pinch zoom in and out over Hirafu town and a pan, with the computer slowed 10 times (17 Dec: the scenery is
+   tiled only to zoom 14 or 15 now; before, 7 slow frames in 6 tries, after 0 in 8; this mark: v19 4 and 4, v20 2 and 1). */
+async function zoom(chrome) {
+  const srv = await lib.startServer(DOCS);
+  const out = {};
+  const res = await lib.runScenario(chrome, { name: 'zoom', timeout: 200000, run: async (t) => {
+    await t.send('Emulation.setCPUThrottlingRate', { rate: 10 });
+    await t.goto('?at=42.8590,140.7025');
+    await t.ready(60000);
+    await t.wait(3000);
+    out.runs = [];
+    for (let i = 0; i < 3; i++) out.runs.push(await t.js(`new Promise(function (done) {
+      __map.jumpTo({ center: [140.700, 42.861], zoom: 13.5, bearing: 0 });
+      __map.once('idle', function () {
+        var last = performance.now(), slow = 0, max = 0, run = true;
+        (function f(now) { var d = now - last; last = now; if (d > 34) slow++; if (d > max) max = d; if (run) requestAnimationFrame(f); })(last);
+        __map.easeTo({ zoom: 17, duration: 2500 });
+        setTimeout(function () { __map.easeTo({ zoom: 14.5, duration: 2000 }); }, 2700);
+        setTimeout(function () { __map.easeTo({ center: [140.712, 42.857], zoom: 16, duration: 2000 }); }, 4900);
+        setTimeout(function () { run = false; done({ slow: slow, maxMs: Math.round(max) }); }, 7100);
+      }); })`));
+  } }, { base: srv.base, shots: SHOTS, docs: DOCS, allow: ['cyberjapandata', 'openstreetmap', 'yukiyama', 'open-meteo'], verbose: false });
+  await srv.close();
+  if (!res.ok) { judge('Z', 'zoom scenario ran: ' + res.failure + ' @ ' + res.step, 'failed', false); return out; }
+  const slow = out.runs.reduce((a, r) => a + r.slow, 0), max = Math.max(...out.runs.map((r) => r.maxMs));
+  judge('Z', 'pinch zoom and pan over Hirafu town, slowed 10x: slow frames in 3 tries (slowest frame)', slow + ' (' + max + ' ms)', slow <= 2);
+  return out;
+}
+
 async function weak(chrome) {
   let delay = 0;
   const waited = [];
@@ -214,6 +330,8 @@ async function weak(chrome) {
   const raw = {};
   try {
     if (!ONLY || ONLY === 'smooth') raw.smooth = await smooth(chrome);
+    if (!ONLY || ONLY === 'nav') raw.nav = await nav(chrome);
+    if (!ONLY || ONLY === 'zoom') raw.zoom = await zoom(chrome);
     if (!ONLY || ONLY === 'weak') raw.weak = await weak(chrome);
   } finally { await chrome.close(); }
   console.log('Smoothness test: ' + DOCS + ' (CPU slowed ' + THROTTLE + 'x)');
